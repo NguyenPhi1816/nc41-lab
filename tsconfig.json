@@ -4,7 +4,10 @@
     "strict": true,
     "paths": {
       "@/*": [
-        "./*"
+        "./src/*"
+      ],
+      "@nc41-engine": [
+        "./modules/nc41-engine/index.ts"
       ]
     }
   },

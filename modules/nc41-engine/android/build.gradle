@@ -1,0 +1,63 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.nc41lab.engine'
+version = '1.0.0'
+
+def reactNativeArchitectures() {
+  def value = project.getProperties().get("reactNativeArchitectures")
+  return value ? value.split(",")*.trim().findAll { it } : ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
+}
+
+android {
+  namespace "com.nc41lab.engine"
+  compileSdkVersion 34
+
+  defaultConfig {
+    minSdkVersion 26
+    targetSdkVersion 34
+    versionCode 1
+    versionName '1.0.0'
+
+    ndk {
+      abiFilters(*reactNativeArchitectures())
+    }
+
+    externalNativeBuild {
+      cmake {
+        cppFlags "-std=c++17", "-O3", "-fexceptions", "-frtti"
+        arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path "src/main/cpp/CMakeLists.txt"
+      version((rootProject.findProperty('android.cmakeVersion') ?: '3.22.1').toString())
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  kotlinOptions {
+    jvmTarget = "17"
+  }
+
+  packagingOptions {
+    jniLibs {
+      excludes += ["**/libc++_shared.so"]
+    }
+  }
+}
+
+dependencies {
+  implementation "androidx.core:core-ktx:1.13.1"
+  implementation "androidx.exifinterface:exifinterface:1.3.7"
+  implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"
+}

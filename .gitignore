@@ -39,3 +39,38 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# IDE / local tooling
+.idea/
+.vscode/
+.claude/
+*.iml
+
+# Native build outputs (module Gradle/CMake)
+**/.gradle/
+**/.cxx/
+**/build/
+**/Pods/
+*.apk
+*.aab
+*.ipa
+
+# Third-party sources downloaded by scripts/setup_deps.*
+/modules/nc41-engine/cpp/libraw/
+_tmp_abpy_luts/
+libraw.tar.gz
+
+# Archives / packaged copies
+*.zip
+*.tar.gz
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & caches
+*.log
+.eslintcache
+.cache/
+local.properties
