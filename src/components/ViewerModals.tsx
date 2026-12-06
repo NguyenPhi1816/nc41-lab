@@ -21,6 +21,64 @@ import {
 } from './DarkroomBottomSheet';
 import { FilmStockIcon } from './FilmStockIcon';
 
+function parseExifSummaryRows(
+  exifSummary: string
+): { label: string; value: string }[] {
+  const trimmed = exifSummary.trim();
+  if (!trimmed || trimmed.toUpperCase() === 'RAW') {
+    return [{ label: 'Exposure', value: trimmed || 'RAW' }];
+  }
+
+  const cameraParts: string[] = [];
+  let focalLength: string | null = null;
+  let aperture: string | null = null;
+  let shutter: string | null = null;
+  let iso: string | null = null;
+  let dynamicRange: string | null = null;
+
+  for (const part of trimmed.split(/\s*·\s*/)) {
+    if (!part) continue;
+    if (/^\d+mm$/i.test(part)) {
+      focalLength = part;
+    } else if (/^f\/\d+(?:\.\d+)?$/i.test(part)) {
+      aperture = part;
+    } else if (/^(?:1\/\d+s|\d+(?:\.\d+)?s)$/i.test(part)) {
+      shutter = part;
+    } else {
+      const isoMatch = /^ISO\s+(\d+)$/i.exec(part);
+      if (isoMatch) {
+        iso = isoMatch[1];
+      } else if (/^DR\d+$/i.test(part)) {
+        dynamicRange = part.toUpperCase();
+      } else {
+        cameraParts.push(part);
+      }
+    }
+  }
+
+  const rows: { label: string; value: string }[] = [];
+  if (cameraParts.length > 0) {
+    rows.push({ label: 'Camera', value: cameraParts.join(' · ') });
+  }
+  if (focalLength) {
+    rows.push({ label: 'Focal Length', value: focalLength });
+  }
+  if (aperture) {
+    rows.push({ label: 'Aperture', value: aperture });
+  }
+  if (shutter) {
+    rows.push({ label: 'Shutter Speed', value: shutter });
+  }
+  if (iso) {
+    rows.push({ label: 'ISO', value: iso });
+  }
+  if (dynamicRange) {
+    rows.push({ label: 'Dynamic Range', value: dynamicRange });
+  }
+
+  return rows.length > 0 ? rows : [{ label: 'Exposure', value: trimmed }];
+}
+
 export function PhotoInfoModal({
   visible,
   photo,
@@ -69,7 +127,13 @@ export function PhotoInfoModal({
               label="Format"
               value={getRecentFileExtensionUpper(displayed)}
             />
-            <SheetStatRow label="Exposure" value={displayed.exifSummary} />
+            {parseExifSummaryRows(displayed.exifSummary).map((row) => (
+              <SheetStatRow
+                key={row.label}
+                label={row.label}
+                value={row.value}
+              />
+            ))}
             <SheetStatRow
               label="Resolution"
               value={displayed.megapixelsText}

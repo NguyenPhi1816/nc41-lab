@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+/* eslint-disable react-hooks/refs -- callbacks read latest handlers through refs on purpose so gestures stay stable while dragging */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -13,6 +14,8 @@ import { triggerConfirmHaptic, triggerDetentTick } from '@/utils/haptics';
 const THUMB_PADDING = 7;
 const THUMB_RADIUS = 6;
 const TRACK_HEIGHT = 28;
+const PAN_ACTIVATE_X = 8;
+const PAN_FAIL_Y = 10;
 
 export interface SteppedRulerTrackProps {
   value: number;
@@ -22,7 +25,14 @@ export interface SteppedRulerTrackProps {
   zeroValue?: number;
   tickStride?: number;
   disabled?: boolean;
+  /** Called once when the user releases the thumb (or taps / double-taps). */
   onValueChange: (nextValue: number) => void;
+  /**
+   * Called while dragging with the live value, and with `null` when the
+   * interaction ends. Use it for cheap, local feedback (e.g. a readout)
+   * without touching expensive state.
+   */
+  onPreview?: (previewValue: number | null) => void;
 }
 
 export function SteppedRulerTrack({
@@ -34,6 +44,7 @@ export function SteppedRulerTrack({
   tickStride = 1,
   disabled = false,
   onValueChange,
+  onPreview,
 }: SteppedRulerTrackProps) {
   const stepsCount = useMemo(
     () => Math.max(1, Math.round((max - min) / step)),
@@ -49,13 +60,26 @@ export function SteppedRulerTrack({
   }, [value, min, step, stepsCount]);
 
   const idxSV = useSharedValue(currentIdx);
+  const startIdxSV = useSharedValue(currentIdx);
 
   useEffect(() => {
     stepsCountSV.set(stepsCount);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stepsCount]);
 
+  // Indices committed by this slider that the parent has not echoed back yet.
+  // Echoes of our own commits must not move the thumb again.
+  const pendingEmitsRef = useRef<number[]>([]);
+
   useEffect(() => {
+    const pending = pendingEmitsRef.current;
+    const pos = pending.indexOf(currentIdx);
+    if (pos >= 0) {
+      pending.splice(0, pos + 1);
+      return;
+    }
+    // External change (undo/redo/reset/etc.): follow the value.
+    pending.length = 0;
     idxSV.set(currentIdx);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIdx]);
@@ -70,63 +94,126 @@ export function SteppedRulerTrack({
     []
   );
 
-  const emitIndexChange = useCallback(
+  const idxToValue = useCallback(
+    (idx: number) => {
+      const clampedIdx = Math.min(Math.max(idx, 0), stepsCount);
+      return Math.min(Math.max(min + clampedIdx * step, min), max);
+    },
+    [max, min, step, stepsCount]
+  );
+
+  // Live feedback while dragging: haptic tick + preview only. The real value
+  // is committed once, when the finger is released.
+  const previewIndex = useCallback(
     (idx: number) => {
       if (disabled) return;
-      const clampedIdx = Math.min(Math.max(idx, 0), stepsCount);
-      const snapped = Math.min(Math.max(min + clampedIdx * step, min), max);
       triggerDetentTick();
-      onValueChange(snapped);
+      onPreview?.(idxToValue(idx));
     },
-    [disabled, max, min, onValueChange, step, stepsCount]
+    [disabled, idxToValue, onPreview]
+  );
+
+  const commitIndex = useCallback(
+    (idx: number, haptic: boolean) => {
+      if (disabled) return;
+      const clampedIdx = Math.min(Math.max(idx, 0), stepsCount);
+      onPreview?.(null);
+      if (clampedIdx === currentIdx) return;
+      if (haptic) triggerDetentTick();
+      pendingEmitsRef.current.push(clampedIdx);
+      onValueChange(idxToValue(clampedIdx));
+    },
+    [currentIdx, disabled, idxToValue, onPreview, onValueChange, stepsCount]
   );
 
   const emitReset = useCallback(() => {
     if (disabled) return;
     triggerConfirmHaptic();
+    onPreview?.(null);
+    const rawZeroIdx = Math.round((zeroValue - min) / step);
+    const zIdx = Math.min(Math.max(rawZeroIdx, 0), stepsCount);
+    if (zIdx !== currentIdx) {
+      pendingEmitsRef.current.push(zIdx);
+    }
     onValueChange(zeroValue);
-  }, [disabled, onValueChange, zeroValue]);
+  }, [
+    currentIdx,
+    disabled,
+    min,
+    onPreview,
+    onValueChange,
+    step,
+    stepsCount,
+    zeroValue,
+  ]);
 
+  const previewIndexRef = useRef(previewIndex);
+  const commitIndexRef = useRef(commitIndex);
+  const emitResetRef = useRef(emitReset);
+
+  useEffect(() => {
+    previewIndexRef.current = previewIndex;
+  }, [previewIndex]);
+
+  useEffect(() => {
+    commitIndexRef.current = commitIndex;
+  }, [commitIndex]);
+
+  useEffect(() => {
+    emitResetRef.current = emitReset;
+  }, [emitReset]);
+
+  const triggerPreviewIndex = useCallback((idx: number) => {
+    previewIndexRef.current(idx);
+  }, []);
+
+  const triggerCommitIndex = useCallback((idx: number, haptic: boolean) => {
+    commitIndexRef.current(idx, haptic);
+  }, []);
+
+  const triggerEmitReset = useCallback(() => {
+    emitResetRef.current();
+  }, []);
+
+  // Relative drag: the thumb moves by the same distance as the finger, so a
+  // touch-down never makes it jump. The gesture only activates on a clear
+  // horizontal movement and gives up on vertical movement, which leaves
+  // vertical scrolling to the parent ScrollView.
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
         .enabled(!disabled)
-        .minDistance(2)
-        .onBegin((e) => {
+        .activeOffsetX([-PAN_ACTIVATE_X, PAN_ACTIVATE_X])
+        .failOffsetY([-PAN_FAIL_Y, PAN_FAIL_Y])
+        .onBegin(() => {
           'worklet';
-          const usable = Math.max(1, trackWidthSV.get() - THUMB_PADDING * 2);
-          const ratio = Math.min(
-            Math.max((e.x - THUMB_PADDING) / usable, 0),
-            1
-          );
-          const nextIdx = Math.min(
-            Math.max(Math.round(ratio * stepsCount), 0),
-            stepsCount
-          );
-          if (nextIdx !== idxSV.get()) {
-            idxSV.set(nextIdx);
-            runOnJS(emitIndexChange)(nextIdx);
-          }
+          startIdxSV.set(idxSV.get());
         })
         .onUpdate((e) => {
           'worklet';
           const usable = Math.max(1, trackWidthSV.get() - THUMB_PADDING * 2);
-          const ratio = Math.min(
-            Math.max((e.x - THUMB_PADDING) / usable, 0),
-            1
-          );
+          const deltaSteps = (e.translationX / usable) * stepsCount;
           const nextIdx = Math.min(
-            Math.max(Math.round(ratio * stepsCount), 0),
+            Math.max(Math.round(startIdxSV.get() + deltaSteps), 0),
             stepsCount
           );
           if (nextIdx !== idxSV.get()) {
             idxSV.set(nextIdx);
-            runOnJS(emitIndexChange)(nextIdx);
+            runOnJS(triggerPreviewIndex)(nextIdx);
           }
+        })
+        .onEnd(() => {
+          'worklet';
+          runOnJS(triggerCommitIndex)(idxSV.get(), false);
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [disabled, emitIndexChange, stepsCount]
+    [disabled, stepsCount, triggerPreviewIndex, triggerCommitIndex]
   );
+
+  const zeroIdx = useMemo(() => {
+    const rawIdx = Math.round((zeroValue - min) / step);
+    return Math.min(Math.max(rawIdx, 0), stepsCount);
+  }, [zeroValue, min, step, stepsCount]);
 
   const doubleTapGesture = useMemo(
     () =>
@@ -136,45 +223,19 @@ export function SteppedRulerTrack({
         .onEnd((_e, success) => {
           'worklet';
           if (success) {
-            runOnJS(emitReset)();
-          }
-        }),
-    [disabled, emitReset]
-  );
-
-  const singleTapGesture = useMemo(
-    () =>
-      Gesture.Tap()
-        .enabled(!disabled)
-        .numberOfTaps(1)
-        .onEnd((e, success) => {
-          'worklet';
-          if (!success) return;
-          const usable = Math.max(1, trackWidthSV.get() - THUMB_PADDING * 2);
-          const ratio = Math.min(
-            Math.max((e.x - THUMB_PADDING) / usable, 0),
-            1
-          );
-          const nextIdx = Math.min(
-            Math.max(Math.round(ratio * stepsCount), 0),
-            stepsCount
-          );
-          if (nextIdx !== idxSV.get()) {
-            idxSV.set(nextIdx);
-            runOnJS(emitIndexChange)(nextIdx);
+            idxSV.set(zeroIdx);
+            runOnJS(triggerEmitReset)();
           }
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [disabled, emitIndexChange, stepsCount]
+    [disabled, triggerEmitReset, zeroIdx]
   );
 
+  // A single tap on the track intentionally does nothing, so accidental
+  // touches while scrolling can never change a value.
   const composedGesture = useMemo(
-    () =>
-      Gesture.Race(
-        panGesture,
-        Gesture.Exclusive(doubleTapGesture, singleTapGesture)
-      ),
-    [panGesture, doubleTapGesture, singleTapGesture]
+    () => Gesture.Race(panGesture, doubleTapGesture),
+    [panGesture, doubleTapGesture]
   );
 
   const ticks = useMemo(() => {
@@ -242,6 +303,10 @@ export interface SteppedSliderRowProps {
   zeroValue?: number;
   tickStride?: number;
   disabled?: boolean;
+  /** Formats the live value shown in the readout while dragging. */
+  formatValue?: (value: number) => string;
+  /** Live value while dragging, `null` when the interaction ends. */
+  onPreviewValue?: (previewValue: number | null) => void;
   onValueChange: (nextValue: number) => void;
 }
 
@@ -255,8 +320,21 @@ export function SteppedSliderRow({
   zeroValue = 0,
   tickStride = 1,
   disabled = false,
+  formatValue,
+  onPreviewValue,
   onValueChange,
 }: SteppedSliderRowProps) {
+  const [previewValue, setPreviewValue] = useState<number | null>(null);
+  const handlePreview = useCallback(
+    (v: number | null) => {
+      setPreviewValue(v);
+      onPreviewValue?.(v);
+    },
+    [onPreviewValue]
+  );
+  const readoutText =
+    previewValue != null && formatValue ? formatValue(previewValue) : valueText;
+
   const handleDoubleReset = useCallback(() => {
     if (disabled) return;
     triggerConfirmHaptic();
@@ -283,7 +361,7 @@ export function SteppedSliderRow({
         <Text style={styles.labelText}>{label}</Text>
         <GestureDetector gesture={readoutDoubleTap}>
           <View style={styles.readoutHit}>
-            <Text style={styles.valueText}>{valueText}</Text>
+            <Text style={styles.valueText}>{readoutText}</Text>
           </View>
         </GestureDetector>
       </View>
@@ -297,6 +375,7 @@ export function SteppedSliderRow({
         tickStride={tickStride}
         disabled={disabled}
         onValueChange={onValueChange}
+        onPreview={formatValue || onPreviewValue ? handlePreview : undefined}
       />
     </View>
   );

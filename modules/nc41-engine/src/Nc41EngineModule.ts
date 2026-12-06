@@ -44,6 +44,12 @@ export declare class Nc41EngineNativeModule extends NativeModule<Nc41EngineModul
   updateEditorParams(params: Partial<FilmParams>): void;
 
   /**
+   * Swaps the half-res editor texture for a full-res decode (Android only for
+   * now). Resolves true when upgraded; false when skipped or unsupported.
+   */
+  upgradeEditorResolution?(): Promise<boolean>;
+
+  /**
    * Synchronously updates zoom & pan viewport transform with native boundary clamping.
    */
   setEditorViewport(zoom: number, panX: number, panY: number): EditorViewport;

@@ -16,21 +16,22 @@ import {
   ConfirmDeleteRecipeModal,
 } from "@/components/ConfirmDeleteModal";
 import {
+  DarkroomHeader,
+  HeaderDivider,
+  HeaderIconButton,
+  HeaderTitle,
+} from "@/components/DarkroomHeader";
+import {
   ApertureLogoIcon,
   BookmarkIcon,
   ChevronRightIcon,
+  ChevronToggleIcon,
   DarkroomGridIcon,
   MoreVertIcon,
   PlusIcon,
   SettingsIcon,
   TrashIcon,
 } from "@/components/DarkroomIcons";
-import {
-  DarkroomHeader,
-  HeaderDivider,
-  HeaderIconButton,
-  HeaderTitle,
-} from "@/components/DarkroomHeader";
 import { EmptyImportCard } from "@/components/EmptyImportCard";
 import { FilmStockIcon } from "@/components/FilmStockIcon";
 import {
@@ -46,20 +47,83 @@ import {
 import { MonoBadge } from "@/components/MonoBadge";
 import { PhotoTile } from "@/components/PhotoTile";
 import {
-  specLine1,
-  specLine2,
   toShareableText,
   type CustomRecipe,
   type RecentEdit,
 } from "@/storage/darkroomStorage";
 import { useDarkroomStore } from "@/store/useDarkroomStore";
 import { DarkroomColors, DarkroomFonts, DarkroomRadii } from "@/theme/darkroom";
+import { formatEv, formatHalfStep, formatSignedInt } from "@/utils/formatters";
 import { triggerDetentTick } from "@/utils/haptics";
 import {
+  DYNAMIC_RANGE_META,
+  EFFECT_STRENGTH_META,
   FILM_STOCK_META,
   FilmStockId,
+  GRAIN_MODE_META,
+  GRAIN_SIZE_META,
+  GrainMode,
   ORDERED_FILM_STOCKS,
+  WHITE_BALANCE_META,
+  WhiteBalanceMode,
 } from "@nc41-engine";
+
+function buildRecipeSpecRows(
+  recipe: CustomRecipe,
+): { label: string; value: string }[] {
+  const wbValue =
+    recipe.wbMode === WhiteBalanceMode.KELVIN
+      ? `${recipe.wbKelvin}K`
+      : WHITE_BALANCE_META[recipe.wbMode].fullLabel;
+  const wbShiftValue = `R ${formatSignedInt(recipe.wbShiftRed)}  B ${formatSignedInt(recipe.wbShiftBlue)}`;
+  const grainValue =
+    recipe.grain === GrainMode.OFF
+      ? "Off"
+      : `${GRAIN_MODE_META[recipe.grain].label} · ${GRAIN_SIZE_META[recipe.grainSize].label}`;
+
+  const rows: { label: string; value: string }[] = [
+    {
+      label: "Film Simulation",
+      value: FILM_STOCK_META[recipe.filmStock].displayName,
+    },
+    {
+      label: "Dynamic Range",
+      value: DYNAMIC_RANGE_META[recipe.dynamicRange].label,
+    },
+    { label: "Highlight", value: formatHalfStep(recipe.highlightTone) },
+    { label: "Shadow", value: formatHalfStep(recipe.shadowTone) },
+    { label: "Color", value: formatSignedInt(Math.round(recipe.color)) },
+    {
+      label: "Color Chrome Effect",
+      value: EFFECT_STRENGTH_META[recipe.colorChromeEffect].label,
+    },
+    {
+      label: "Color Chrome FX Blue",
+      value: EFFECT_STRENGTH_META[recipe.colorChromeBlue].label,
+    },
+    { label: "White Balance", value: wbValue },
+    { label: "WB Shift", value: wbShiftValue },
+    { label: "Clarity", value: formatSignedInt(Math.round(recipe.clarity)) },
+    {
+      label: "Sharpness",
+      value: formatSignedInt(Math.round(recipe.sharpness)),
+    },
+    {
+      label: "Noise Reduction",
+      value: formatSignedInt(Math.round(recipe.noiseReduction)),
+    },
+    { label: "Grain Effect", value: grainValue },
+  ];
+
+  if (recipe.includeExposure) {
+    rows.push({
+      label: "Exposure",
+      value: `${formatEv(recipe.exposureEv)} EV`,
+    });
+  }
+
+  return rows;
+}
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
@@ -81,6 +145,15 @@ export default function HomeScreen() {
   const [showActionSheet, setShowActionSheet] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [recipeFilter, setRecipeFilter] = useState<FilmStockId | null>(null);
+  const [expandedRecipeIds, setExpandedRecipeIds] = useState<
+    Record<string, boolean>
+  >({});
+  const toggleRecipeExpanded = (recipeId: string) => {
+    setExpandedRecipeIds((prev) => ({
+      ...prev,
+      [recipeId]: !prev[recipeId],
+    }));
+  };
   const [menuRecipeTarget, setMenuRecipeTarget] = useState<{
     recipe: CustomRecipe;
     slotLabel: string;
@@ -112,7 +185,7 @@ export default function HomeScreen() {
         label: FILM_STOCK_META[stock].displayName,
       })),
     ],
-    []
+    [],
   );
 
   const openImportEditor = (recipeToApply?: CustomRecipe | null) => {
@@ -232,7 +305,6 @@ export default function HomeScreen() {
                   <PhotoTile
                     key={item.id}
                     photo={item}
-                    bottomVariant="badge"
                     onPress={() => {
                       setViewerTarget(item.id, null);
                       router.push("/viewer");
@@ -246,10 +318,7 @@ export default function HomeScreen() {
                         hitSlop={6}
                         style={styles.tileTrashBtn}
                       >
-                        <TrashIcon
-                          size={14}
-                          tint={DarkroomColors.pureWhite}
-                        />
+                        <TrashIcon size={14} tint={DarkroomColors.pureWhite} />
                       </Pressable>
                     }
                   />
@@ -266,7 +335,9 @@ export default function HomeScreen() {
             options={recipeFilterOptions}
             selected={recipeFilter}
             onSelect={(next) =>
-              setRecipeFilter(next === recipeFilter && next !== null ? null : next)
+              setRecipeFilter(
+                next === recipeFilter && next !== null ? null : next,
+              )
             }
           />
 
@@ -278,6 +349,7 @@ export default function HomeScreen() {
             renderItem={({ item }) => {
               const { recipe, slotNumber } = item;
               const slotLabel = `C${slotNumber}`;
+              const isExpanded = Boolean(expandedRecipeIds[recipe.id]);
               return (
                 <Pressable
                   onPress={() => {
@@ -309,28 +381,61 @@ export default function HomeScreen() {
                       </View>
                     </View>
 
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        setMenuRecipeTarget({ recipe, slotLabel });
-                      }}
-                      hitSlop={8}
-                      style={styles.moreBtn}
-                    >
-                      <MoreVertIcon size={18} tint={DarkroomColors.white70} />
-                    </Pressable>
+                    <View style={styles.recipeHeaderActions}>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          toggleRecipeExpanded(recipe.id);
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          isExpanded
+                            ? "Collapse recipe parameters"
+                            : "Expand recipe parameters"
+                        }
+                        style={styles.headerActionBtn}
+                      >
+                        <ChevronToggleIcon
+                          expanded={!isExpanded}
+                          size={16}
+                          tint={DarkroomColors.white70}
+                        />
+                      </Pressable>
+
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          setMenuRecipeTarget({ recipe, slotLabel });
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Recipe options"
+                        style={styles.headerActionBtn}
+                      >
+                        <MoreVertIcon size={18} tint={DarkroomColors.white70} />
+                      </Pressable>
+                    </View>
                   </View>
 
-                  <HeaderDivider />
+                  {isExpanded ? (
+                    <>
+                      <HeaderDivider />
 
-                  <View style={styles.recipeSpecsCol}>
-                    <Text style={styles.recipeSpecText} numberOfLines={1}>
-                      {specLine1(recipe)}
-                    </Text>
-                    <Text style={styles.recipeSpecMuted} numberOfLines={1}>
-                      {specLine2(recipe)}
-                    </Text>
-                  </View>
+                      <View style={styles.recipeSpecsCol}>
+                        {buildRecipeSpecRows(recipe).map((row) => (
+                          <View key={row.label} style={styles.recipeSpecRow}>
+                            <Text style={styles.recipeSpecLabel}>
+                              {row.label}
+                            </Text>
+                            <Text style={styles.recipeSpecValue}>
+                              {row.value}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    </>
+                  ) : null}
                 </Pressable>
               );
             }}
@@ -672,7 +777,12 @@ const styles = StyleSheet.create({
     fontFamily: DarkroomFonts.ui,
     fontSize: 12,
   },
-  moreBtn: {
+  recipeHeaderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  headerActionBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
@@ -680,19 +790,24 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   recipeSpecsCol: {
-    gap: 4,
+    gap: 6,
   },
-  recipeSpecText: {
+  recipeSpecRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  recipeSpecLabel: {
+    color: DarkroomColors.muted,
+    fontFamily: DarkroomFonts.ui,
+    fontSize: 12,
+  },
+  recipeSpecValue: {
     color: DarkroomColors.pureWhite,
     fontFamily: DarkroomFonts.monoMedium,
     fontVariant: ["tabular-nums"],
-    fontSize: 11,
-  },
-  recipeSpecMuted: {
-    color: DarkroomColors.muted,
-    fontFamily: DarkroomFonts.mono,
-    fontVariant: ["tabular-nums"],
-    fontSize: 11,
+    fontSize: 12,
   },
   emptyRecipesBox: {
     paddingVertical: 48,

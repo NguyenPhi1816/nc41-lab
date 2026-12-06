@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
@@ -13,6 +13,8 @@ export interface WbShiftPadProps {
   blueShift: number;
   onChangeRed: (nextRed: number) => void;
   onChangeBlue: (nextBlue: number) => void;
+  onPreviewRed?: (previewRed: number) => void;
+  onPreviewBlue?: (previewBlue: number) => void;
 }
 
 export function WbShiftPad({
@@ -20,7 +22,11 @@ export function WbShiftPad({
   blueShift,
   onChangeRed,
   onChangeBlue,
+  onPreviewRed,
+  onPreviewBlue,
 }: WbShiftPadProps) {
+  const [redPreview, setRedPreview] = useState<number | null>(null);
+  const [bluePreview, setBluePreview] = useState<number | null>(null);
   const redResetTap = useMemo(
     () =>
       Gesture.Tap()
@@ -57,7 +63,7 @@ export function WbShiftPad({
           <GestureDetector gesture={redResetTap}>
             <View>
               <Text style={styles.readoutText}>
-                R {formatSignedInt(redShift)}
+                R {formatSignedInt(redPreview ?? redShift)}
               </Text>
             </View>
           </GestureDetector>
@@ -65,7 +71,7 @@ export function WbShiftPad({
           <GestureDetector gesture={blueResetTap}>
             <View>
               <Text style={styles.readoutText}>
-                B {formatSignedInt(blueShift)}
+                B {formatSignedInt(bluePreview ?? blueShift)}
               </Text>
             </View>
           </GestureDetector>
@@ -85,6 +91,10 @@ export function WbShiftPad({
                 step={1}
                 zeroValue={0}
                 onValueChange={(v) => onChangeRed(Math.round(v))}
+                onPreview={(v) => {
+                  setRedPreview(v == null ? null : Math.round(v));
+                  if (v != null) onPreviewRed?.(Math.round(v));
+                }}
               />
             </View>
           </View>
@@ -99,6 +109,10 @@ export function WbShiftPad({
                 step={1}
                 zeroValue={0}
                 onValueChange={(v) => onChangeBlue(Math.round(v))}
+                onPreview={(v) => {
+                  setBluePreview(v == null ? null : Math.round(v));
+                  if (v != null) onPreviewBlue?.(Math.round(v));
+                }}
               />
             </View>
           </View>

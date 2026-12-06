@@ -17,6 +17,19 @@ object FilmShaders {
         }
     """
 
+    const val PASSTHROUGH_FRAGMENT_SHADER = """#version 300 es
+        precision mediump float;
+
+        in vec2 vTexCoord;
+        out vec4 fragColor;
+
+        uniform sampler2D uTexture;
+
+        void main() {
+            fragColor = texture(uTexture, vTexCoord);
+        }
+    """
+
     const val FRAGMENT_SHADER = """#version 300 es
         precision highp float;
         precision highp sampler3D;

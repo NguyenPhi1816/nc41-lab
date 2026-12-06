@@ -29,6 +29,21 @@ import {
 import { fallbackLutEntries, toImageUri } from '@/utils/formatters';
 
 const Nc41EngineModule = Nc41EngineNative;
+const viewerPreviewJobs = new Map<string, Promise<string | null>>();
+
+// Progressive detail: once the user zooms past this level in the editor, ask
+// the native engine to swap the half-res texture for a full-res decode.
+const EDITOR_FULLRES_ZOOM = 1.8;
+let editorFullResRequested = false;
+function requestEditorFullRes(zoom: number): void {
+  if (editorFullResRequested || zoom < EDITOR_FULLRES_ZOOM) return;
+  const upgrade = Nc41EngineModule?.upgradeEditorResolution;
+  if (!Nc41EngineModule || !upgrade) return;
+  editorFullResRequested = true;
+  upgrade.call(Nc41EngineModule).catch(() => {
+    editorFullResRequested = false;
+  });
+}
 
 export type HomeTab = 'DARKROOM' | 'RECIPES';
 
@@ -120,6 +135,7 @@ interface DarkroomStoreState {
   ) => Promise<boolean>;
   selectEditorFilm: (entry: LutEntry) => Promise<void>;
   applyEditorParams: (nextParams: FilmParams, markThumbDirty?: boolean) => void;
+  previewEditorParams: (nextParams: FilmParams) => void;
   resetEditorParams: () => void;
   setEditorComparingToggle: (active: boolean) => void;
   setEditorViewport: (zoom: number, panX: number, panY: number) => void;
@@ -150,6 +166,10 @@ interface DarkroomStoreState {
   // Recent photo actions
   deleteRecentEdits: (targets: RecentEdit[]) => Promise<void>;
   shareRecentPhotos: (targets: RecentEdit[]) => Promise<void>;
+  ensureViewerPreview: (
+    photo: RecentEdit,
+    maxEdge: number
+  ) => Promise<string | null>;
   exportRecentPhotosBatch: (targets: RecentEdit[]) => Promise<void>;
   clearRecentCache: () => Promise<void>;
   refreshCacheSize: () => Promise<void>;
@@ -329,6 +349,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         options.rawFilePath,
         true
       );
+      editorFullResRequested = false;
       const targetStock =
         options.recipeToApply?.filmStock ??
         options.existingRecent?.filmStock ??
@@ -662,6 +683,13 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       Nc41EngineModule?.updateEditorParams(nextParams);
     },
 
+    previewEditorParams: (nextParams) => {
+      // Live GPU preview only: no store update, so dragging a slider does not
+      // re-render the UI. The final value is committed via applyEditorParams.
+      if (!get().activeEditorSession.hasImage) return;
+      Nc41EngineModule?.updateEditorParams(nextParams);
+    },
+
     resetEditorParams: () => {
       const session = get().activeEditorSession;
       const resetParams = createFilmParams({
@@ -729,6 +757,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             panY * pxScale
           )
         : { zoom: Math.min(Math.max(zoom, 1), 8), panX, panY };
+      requestEditorFullRes(clamped.zoom);
       set((state) => ({
         activeEditorSession: {
           ...state.activeEditorSession,
@@ -1012,6 +1041,53 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           ? `Deleted ${targets[0].displayName}`
           : `Deleted ${targets.length} photos`
       );
+    },
+
+    ensureViewerPreview: (photo, maxEdge) => {
+      if (!Nc41EngineModule) return Promise.resolve(null);
+      const edge = Math.round(maxEdge);
+      const key = `${photo.id}_${photo.updatedAt}_${edge}`;
+      const pending = viewerPreviewJobs.get(key);
+      if (pending) return pending;
+      const job = (async () => {
+        try {
+          const dir = new Directory(Paths.cache, 'viewer_previews');
+          if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+          const outFile = new File(dir, `${key}.jpg`);
+          if (!outFile.exists) {
+            // Drop stale previews of this photo from older edits
+            for (const entry of dir.list()) {
+              if (
+                entry instanceof File &&
+                entry.name.startsWith(`${photo.id}_`) &&
+                !entry.name.startsWith(`${photo.id}_${photo.updatedAt}_`)
+              ) {
+                try {
+                  entry.delete();
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            const lutEntry = resolveLutEntryForStock(photo.filmStock);
+            await Nc41EngineModule.renderThumbnail({
+              filePath: toImageUri(photo.rawFilePath) ?? photo.rawFilePath,
+              lutAssetPath: lutEntry?.assetPath ?? null,
+              params: { ...photo.params, showOriginal: false },
+              outPath: outFile.uri,
+              maxEdge: edge,
+              halfSize: edge <= 3000,
+            });
+          }
+          return outFile.exists ? outFile.uri : null;
+        } catch {
+          return null;
+        } finally {
+          viewerPreviewJobs.delete(key);
+        }
+      })();
+      viewerPreviewJobs.set(key, job);
+      return job;
     },
 
     shareRecentPhotos: async (targets) => {

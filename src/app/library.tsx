@@ -228,7 +228,6 @@ export default function PhotoLibraryScreen() {
                       width={tileWidth}
                       compact={isCompact}
                       selected={isSelected}
-                      bottomVariant="bar"
                       onPress={() => {
                         if (selectMode) {
                           toggleSelection(item.id);

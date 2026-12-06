@@ -143,6 +143,54 @@ export function ImportPhotoIcon({
   );
 }
 
+export function UndoIcon({
+  size = 20,
+  tint = DarkroomColors.pureWhite,
+}: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M 8.5 4.5 L 4 9 L 8.5 13.5"
+        stroke={tint}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M 4 9 L 14 9 A 5.25 5.25 0 0 1 14 19.5 L 10 19.5"
+        stroke={tint}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function RedoIcon({
+  size = 20,
+  tint = DarkroomColors.pureWhite,
+}: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M 15.5 4.5 L 20 9 L 15.5 13.5"
+        stroke={tint}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M 20 9 L 10 9 A 5.25 5.25 0 0 0 10 19.5 L 14 19.5"
+        stroke={tint}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 export function ResetIcon({
   size = 20,
   tint = DarkroomColors.pureWhite,

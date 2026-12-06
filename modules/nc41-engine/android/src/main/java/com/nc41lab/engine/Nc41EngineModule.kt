@@ -38,6 +38,8 @@ class Nc41EngineModule : Module() {
 
     companion object {
         private const val TAG = "Nc41EngineModule"
+        // Longest edge allowed for the full-res editor texture (RGBA16F ≈ 8 B/px)
+        private const val MAX_EDITOR_FULLRES_EDGE = 6400
     }
 
     private val context: Context
@@ -53,6 +55,10 @@ class Nc41EngineModule : Module() {
     private val editorRenderer = FilmRenderer()
     @Volatile private var activeEditorView: Nc41EditorView? = null
     @Volatile private var activeEditorFile: File? = null
+    @Volatile private var editorGeneration = 0
+    @Volatile private var editorIsFullRes = false
+    @Volatile private var editorUpgrading = false
+    @Volatile private var editorLongEdge = 0
     @Volatile private var activeEditorLut: CubeLut? = null
 
     private val lutCache = ConcurrentHashMap<String, CubeLut>()
@@ -347,6 +353,9 @@ class Nc41EngineModule : Module() {
                     )
 
                     activeEditorFile = localFile
+                    editorGeneration += 1
+                    editorIsFullRes = !halfSize
+                    editorLongEdge = maxOf(decoded.width, decoded.height)
                     editorRenderer.params = editorRenderer.params.copy(
                         wbWhiteR = decoded.wbWhiteR,
                         wbWhiteG = decoded.wbWhiteG,
@@ -363,6 +372,46 @@ class Nc41EngineModule : Module() {
                     promise.resolve(info)
                 }.onFailure { err ->
                     promise.reject("RAW_DECODE_ERROR", err.message ?: "RAW decode failed", err)
+                }
+            }
+        }
+
+        // Progressive detail: swap the half-res editor texture for a full-res
+        // decode once the user zooms in. Skipped when the full image would exceed
+        // the memory budget. Resolves true only if the texture was upgraded.
+        AsyncFunction("upgradeEditorResolution") { promise: Promise ->
+            val file = activeEditorFile
+            val gen = editorGeneration
+            val estLongEdge = editorLongEdge * 2
+            if (file == null || editorIsFullRes || editorUpgrading) {
+                promise.resolve(false)
+            } else if (estLongEdge > MAX_EDITOR_FULLRES_EDGE) {
+                editorIsFullRes = true // do not retry for this image
+                promise.resolve(false)
+            } else {
+                editorUpgrading = true
+                ioScope.launch {
+                    val prevPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                    val result = runCatching {
+                        val decoded = NativeRawDecoder.decodeFile(file, false)
+                        if (!decoded.isSuccess ||
+                            maxOf(decoded.width, decoded.height) > MAX_EDITOR_FULLRES_EDGE ||
+                            gen != editorGeneration
+                        ) {
+                            decoded.release()
+                            false
+                        } else {
+                            editorRenderer.setImage(decoded)
+                            editorIsFullRes = true
+                            editorLongEdge = maxOf(decoded.width, decoded.height)
+                            activeEditorView?.requestRender()
+                            true
+                        }
+                    }
+                    editorUpgrading = false
+                    android.os.Process.setThreadPriority(prevPriority)
+                    promise.resolve(result.getOrDefault(false))
                 }
             }
         }

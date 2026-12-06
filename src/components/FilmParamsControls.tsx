@@ -47,6 +47,8 @@ export type EditableFilmParams = Pick<
 export interface FilmParamsControlsProps {
   params: EditableFilmParams;
   onChange: (patch: Partial<EditableFilmParams>) => void;
+  /** Live patch while a slider is being dragged (before it is committed). */
+  onPreview?: (patch: Partial<EditableFilmParams>) => void;
   exposureMode?: 'top' | 'optional-bottom' | 'none';
   showDynamicRange?: boolean;
   includeExposure?: boolean;
@@ -69,6 +71,7 @@ function IndentedSubControl({ children }: { children: React.ReactNode }) {
 export function FilmParamsControls({
   params,
   onChange,
+  onPreview,
   exposureMode = 'none',
   showDynamicRange = true,
   includeExposure = false,
@@ -83,12 +86,14 @@ export function FilmParamsControls({
     <SteppedSliderRow
       label="Exposure"
       valueText={formatEv(params.exposureEv)}
+      formatValue={formatEv}
       value={params.exposureEv}
       min={-3}
       max={3}
       step={1 / 3}
       zeroValue={0}
       onValueChange={(v) => onChange({ exposureEv: v })}
+      onPreviewValue={(v) => v != null && onPreview?.({ exposureEv: v })}
     />
   );
 
@@ -110,6 +115,7 @@ export function FilmParamsControls({
       <SteppedSliderRow
         label="Highlight"
         valueText={formatHalfStep(params.highlightTone)}
+        formatValue={(v) => formatHalfStep(Math.round(v * 2) / 2)}
         value={params.highlightTone}
         min={-2}
         max={4}
@@ -118,28 +124,39 @@ export function FilmParamsControls({
         onValueChange={(v) =>
           onChange({ highlightTone: Math.round(v * 2) / 2 })
         }
+        onPreviewValue={(v) =>
+          v != null && onPreview?.({ highlightTone: Math.round(v * 2) / 2 })
+        }
       />
 
       <SteppedSliderRow
         label="Shadow"
         valueText={formatHalfStep(params.shadowTone)}
+        formatValue={(v) => formatHalfStep(Math.round(v * 2) / 2)}
         value={params.shadowTone}
         min={-2}
         max={4}
         step={0.5}
         zeroValue={0}
         onValueChange={(v) => onChange({ shadowTone: Math.round(v * 2) / 2 })}
+        onPreviewValue={(v) =>
+          v != null && onPreview?.({ shadowTone: Math.round(v * 2) / 2 })
+        }
       />
 
       <SteppedSliderRow
         label="Color"
         valueText={formatSignedInt(Math.round(params.color))}
+        formatValue={(v) => formatSignedInt(Math.round(v))}
         value={params.color}
         min={-4}
         max={4}
         step={1}
         zeroValue={0}
         onValueChange={(v) => onChange({ color: Math.round(v) })}
+        onPreviewValue={(v) =>
+          v != null && onPreview?.({ color: Math.round(v) })
+        }
       />
 
       <SegmentedRow
@@ -172,6 +189,7 @@ export function FilmParamsControls({
             <SteppedSliderRow
               label="Color Temp"
               valueText={`${params.wbKelvin}K`}
+              formatValue={(v) => `${Math.round(v)}K`}
               value={params.wbKelvin}
               min={2500}
               max={10000}
@@ -180,6 +198,15 @@ export function FilmParamsControls({
               tickStride={5}
               onValueChange={(v) =>
                 onChange({
+                  wbKelvin: Math.min(
+                    Math.max(Math.round(v / 100) * 100, 2500),
+                    10000
+                  ),
+                })
+              }
+              onPreviewValue={(v) =>
+                v != null &&
+                onPreview?.({
                   wbKelvin: Math.min(
                     Math.max(Math.round(v / 100) * 100, 2500),
                     10000
@@ -196,39 +223,53 @@ export function FilmParamsControls({
         blueShift={params.wbShiftBlue}
         onChangeRed={(r) => onChange({ wbShiftRed: r })}
         onChangeBlue={(b) => onChange({ wbShiftBlue: b })}
+        onPreviewRed={(r) => onPreview?.({ wbShiftRed: r })}
+        onPreviewBlue={(b) => onPreview?.({ wbShiftBlue: b })}
       />
 
       <SteppedSliderRow
         label="Clarity"
         valueText={formatSignedInt(Math.round(params.clarity))}
+        formatValue={(v) => formatSignedInt(Math.round(v))}
         value={params.clarity}
         min={-5}
         max={5}
         step={1}
         zeroValue={0}
         onValueChange={(v) => onChange({ clarity: Math.round(v) })}
+        onPreviewValue={(v) =>
+          v != null && onPreview?.({ clarity: Math.round(v) })
+        }
       />
 
       <SteppedSliderRow
         label="Sharpness"
         valueText={formatSignedInt(Math.round(params.sharpness))}
+        formatValue={(v) => formatSignedInt(Math.round(v))}
         value={params.sharpness}
         min={-4}
         max={4}
         step={1}
         zeroValue={0}
         onValueChange={(v) => onChange({ sharpness: Math.round(v) })}
+        onPreviewValue={(v) =>
+          v != null && onPreview?.({ sharpness: Math.round(v) })
+        }
       />
 
       <SteppedSliderRow
         label="Noise Reduction"
         valueText={formatSignedInt(Math.round(params.noiseReduction))}
+        formatValue={(v) => formatSignedInt(Math.round(v))}
         value={params.noiseReduction}
         min={-4}
         max={4}
         step={1}
         zeroValue={0}
         onValueChange={(v) => onChange({ noiseReduction: Math.round(v) })}
+        onPreviewValue={(v) =>
+          v != null && onPreview?.({ noiseReduction: Math.round(v) })
+        }
       />
 
       <View style={styles.subGroup}>

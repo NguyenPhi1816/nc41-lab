@@ -1,35 +1,31 @@
-import { router, useIsFocused } from 'expo-router';
+import { router, useIsFocused } from "expo-router";
 import React, {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-} from 'react';
+} from "react";
 import {
   BackHandler,
   FlatList,
-  type LayoutChangeEvent,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
-} from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { runOnJS, useSharedValue } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+  type LayoutChangeEvent,
+} from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { runOnJS } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import {
-  Nc41EditorView,
-  type LutEntry,
-} from '@nc41-engine';
 import {
   DarkroomHeader,
   HeaderDivider,
   HeaderIconButton,
-} from '@/components/DarkroomHeader';
+} from "@/components/DarkroomHeader";
 import {
   ChevronLeftIcon,
   ChevronToggleIcon,
@@ -38,28 +34,52 @@ import {
   ImportPhotoIcon,
   ResetIcon,
   SlidersHeaderIcon,
-} from '@/components/DarkroomIcons';
+} from "@/components/DarkroomIcons";
+import { EmptyImportCard } from "@/components/EmptyImportCard";
 import {
   ExportBottomSheet,
   type ExportSheetStep,
-} from '@/components/ExportBottomSheet';
-import { EmptyImportCard } from '@/components/EmptyImportCard';
-import { FilmCanisterItem } from '@/components/FilmCanisterItem';
+} from "@/components/ExportBottomSheet";
+import { FilmCanisterItem } from "@/components/FilmCanisterItem";
 import {
   FilmParamsControls,
   type EditableFilmParams,
-} from '@/components/FilmParamsControls';
-import { useDarkroomStore } from '@/store/useDarkroomStore';
-import { DarkroomColors, DarkroomFonts, DarkroomRadii } from '@/theme/darkroom';
-import { pickAndOpenRawInEditor } from '@/utils/rawPicker';
+} from "@/components/FilmParamsControls";
+import { useDarkroomStore } from "@/store/useDarkroomStore";
+import { DarkroomColors, DarkroomFonts, DarkroomRadii } from "@/theme/darkroom";
+import { pickAndOpenRawInEditor } from "@/utils/rawPicker";
+import { Nc41EditorView, type LutEntry } from "@nc41-engine";
 
 let activeEditorZoomRaf: number | null = null;
 const liveViewport = { zoom: 1, panX: 0, panY: 0 };
 const canvasSizeLive = { width: 1, height: 1 };
+const gestureLive = {
+  isPinching: false,
+  isPanning: false,
+  needsPanReanchor: true,
+  pinchStart: {
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    focalX: 0,
+    focalY: 0,
+    hasFocal: false,
+  },
+  panStart: {
+    panX: 0,
+    panY: 0,
+    anchorTx: 0,
+    anchorTy: 0,
+  },
+};
 
 // Live zoom broadcast so the badge can update without re-rendering the whole screen.
 const liveZoomListeners = new Set<(zoom: number) => void>();
-function emitLiveZoom(zoom: number): void {
+let lastZoomEmitMs = 0;
+function emitLiveZoom(zoom: number, force = false): void {
+  const now = Date.now();
+  if (!force && zoom > 1.02 && now - lastZoomEmitMs < 64) return;
+  lastZoomEmitMs = now;
   liveZoomListeners.forEach((l) => l(zoom));
 }
 
@@ -114,10 +134,12 @@ export default function EditorScreen() {
   const applyEditorParams = useDarkroomStore((s) => s.applyEditorParams);
   const resetEditorParams = useDarkroomStore((s) => s.resetEditorParams);
   const setEditorComparingToggle = useDarkroomStore(
-    (s) => s.setEditorComparingToggle
+    (s) => s.setEditorComparingToggle,
   );
   const setEditorViewport = useDarkroomStore((s) => s.setEditorViewport);
-  const previewEditorViewport = useDarkroomStore((s) => s.previewEditorViewport);
+  const previewEditorViewport = useDarkroomStore(
+    (s) => s.previewEditorViewport,
+  );
   const leaveEditor = useDarkroomStore((s) => s.leaveEditor);
   const exportEditorFullRes = useDarkroomStore((s) => s.exportEditorFullRes);
   const saveOrUpdateRecipe = useDarkroomStore((s) => s.saveOrUpdateRecipe);
@@ -125,14 +147,8 @@ export default function EditorScreen() {
   const isBusy = busyMessage !== null;
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
   const [exportStep, setExportStep] = useState<ExportSheetStep | null>(null);
-  
 
   const filmListRef = useRef<FlatList<LutEntry>>(null);
-  const pinchStartZoomSV = useSharedValue(1);
-  const pinchStartPanXSV = useSharedValue(0);
-  const pinchStartPanYSV = useSharedValue(0);
-  const panStartXSV = useSharedValue(0);
-  const panStartYSV = useSharedValue(0);
 
   const params = session.params;
   const sheetContentHeight = Math.min(Math.max(screenHeight * 0.45, 280), 420);
@@ -153,19 +169,23 @@ export default function EditorScreen() {
       Object.assign(liveViewport, v);
       emitLiveZoom(v.zoom);
     },
-    [previewEditorViewport]
+    [previewEditorViewport],
   );
 
   const commitViewport = useCallback(() => {
     const v = liveViewport;
+    emitLiveZoom(v.zoom, true);
     setEditorViewport(v.zoom, v.panX, v.panY);
   }, [setEditorViewport]);
 
   const animateViewport = useCallback(
     (targetZoom: number, focalX: number, focalY: number) => {
       cancelEditorZoomRaf();
-      const { zoom: startZoom, panX: startPanX, panY: startPanY } =
-        liveViewport;
+      const {
+        zoom: startZoom,
+        panX: startPanX,
+        panY: startPanY,
+      } = liveViewport;
       const clampedTarget = Math.min(Math.max(targetZoom, 1), 8);
       const size = canvasSizeLive;
 
@@ -188,7 +208,7 @@ export default function EditorScreen() {
         applyViewportLive(
           startZoom + (clampedTarget - startZoom) * t,
           startPanX + (endPanX - startPanX) * t,
-          startPanY + (endPanY - startPanY) * t
+          startPanY + (endPanY - startPanY) * t,
         );
         if (rawT < 1) {
           activeEditorZoomRaf = requestAnimationFrame(step);
@@ -200,7 +220,7 @@ export default function EditorScreen() {
 
       activeEditorZoomRaf = requestAnimationFrame(step);
     },
-    [applyViewportLive, commitViewport]
+    [applyViewportLive, commitViewport],
   );
 
   const handleLeave = useCallback(async () => {
@@ -212,12 +232,12 @@ export default function EditorScreen() {
   }, [leaveEditor]);
 
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (exportStep === 'SAVE_ONLY' || exportStep === 'EXPORT_AND_SAVE') {
-        setExportStep('MENU');
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (exportStep === "SAVE_ONLY" || exportStep === "EXPORT_AND_SAVE") {
+        setExportStep("MENU");
         return true;
       }
-      if (exportStep === 'MENU') {
+      if (exportStep === "MENU") {
         setExportStep(null);
         return true;
       }
@@ -236,6 +256,9 @@ export default function EditorScreen() {
   useEffect(() => {
     return () => {
       cancelEditorZoomRaf();
+      gestureLive.isPinching = false;
+      gestureLive.isPanning = false;
+      gestureLive.needsPanReanchor = true;
     };
   }, []);
 
@@ -267,62 +290,119 @@ export default function EditorScreen() {
     if (!cur.hasImage) return;
     applyEditorParams(
       { ...cur.params, showOriginal: cur.isComparingToggle },
-      false
+      false,
     );
   }, [applyEditorParams]);
 
-  const onPinchBegin = useCallback(() => {
-    cancelEditorZoomRaf();
-    const cur = liveViewport;
-    pinchStartZoomSV.set(cur.zoom);
-    pinchStartPanXSV.set(cur.panX);
-    pinchStartPanYSV.set(cur.panY);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const onPinchBegin = useCallback(
+    (focalX: number, focalY: number, pointers: number) => {
+      cancelEditorZoomRaf();
+      gestureLive.isPinching = true;
+      gestureLive.needsPanReanchor = true;
+      const cur = liveViewport;
+      gestureLive.pinchStart = {
+        zoom: cur.zoom,
+        panX: cur.panX,
+        panY: cur.panY,
+        focalX,
+        focalY,
+        hasFocal: pointers >= 2,
+      };
+    },
+    [],
+  );
 
   const onPinchUpdate = useCallback(
-    (scale: number, focalX: number, focalY: number) => {
-      const startZoom = pinchStartZoomSV.get();
-      const startPanX = pinchStartPanXSV.get();
-      const startPanY = pinchStartPanYSV.get();
-      const newZoom = Math.min(Math.max(startZoom * scale, 1), 8);
+    (scale: number, focalX: number, focalY: number, pointers: number) => {
+      // Ignore single-pointer tail frames when lifting one finger to avoid focal jump.
+      if (pointers < 2) return;
+      const ps = gestureLive.pinchStart;
+      if (!ps.hasFocal) {
+        ps.focalX = focalX;
+        ps.focalY = focalY;
+        ps.hasFocal = true;
+      }
+      const newZoom = Math.min(Math.max(ps.zoom * scale, 1), 8);
       if (newZoom <= 1.001) {
         applyViewportLive(1, 0, 0);
         return;
       }
-      const ratio = newZoom / Math.max(startZoom, 1);
+      const ratio = newZoom / Math.max(ps.zoom, 1);
       const size = canvasSizeLive;
+      const cx0 = ps.focalX - size.width / 2;
+      const cy0 = ps.focalY - size.height / 2;
       const cx = focalX - size.width / 2;
       const cy = focalY - size.height / 2;
-      const newPanX = cx - (cx - startPanX) * ratio;
-      const newPanY = cy - (cy - startPanY) * ratio;
+      const newPanX = cx - (cx0 - ps.panX) * ratio;
+      const newPanY = cy - (cy0 - ps.panY) * ratio;
       applyViewportLive(newZoom, newPanX, newPanY);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [applyViewportLive]
+    [applyViewportLive],
   );
 
-  const onPanBegin = useCallback(() => {
+  const onPinchEnd = useCallback(() => {
+    if (!gestureLive.isPinching) return;
+    gestureLive.isPinching = false;
+    gestureLive.needsPanReanchor = true;
+    commitViewport();
+  }, [commitViewport]);
+
+  const onPanBegin = useCallback((tx: number, ty: number, pointers: number) => {
     cancelEditorZoomRaf();
+    gestureLive.isPanning = true;
+    if (gestureLive.isPinching || pointers !== 1) {
+      gestureLive.needsPanReanchor = true;
+      return;
+    }
     const cur = liveViewport;
-    panStartXSV.set(cur.panX);
-    panStartYSV.set(cur.panY);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    gestureLive.panStart = {
+      panX: cur.panX,
+      panY: cur.panY,
+      anchorTx: tx,
+      anchorTy: ty,
+    };
+    gestureLive.needsPanReanchor = false;
   }, []);
 
   const onPanUpdate = useCallback(
-    (tx: number, ty: number) => {
+    (tx: number, ty: number, pointers: number) => {
+      if (gestureLive.isPinching || pointers !== 1) {
+        gestureLive.needsPanReanchor = true;
+        return;
+      }
       const cur = liveViewport;
-      if (cur.zoom <= 1.01) return;
+      if (cur.zoom <= 1.01) {
+        gestureLive.needsPanReanchor = true;
+        return;
+      }
+      if (gestureLive.needsPanReanchor) {
+        gestureLive.panStart = {
+          panX: cur.panX,
+          panY: cur.panY,
+          anchorTx: tx,
+          anchorTy: ty,
+        };
+        gestureLive.needsPanReanchor = false;
+        return;
+      }
+      const ps = gestureLive.panStart;
       applyViewportLive(
         cur.zoom,
-        panStartXSV.get() + tx,
-        panStartYSV.get() + ty
+        ps.panX + (tx - ps.anchorTx),
+        ps.panY + (ty - ps.anchorTy),
       );
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [applyViewportLive]
+    [applyViewportLive],
   );
+
+  const onPanEnd = useCallback(() => {
+    if (!gestureLive.isPanning) return;
+    gestureLive.isPanning = false;
+    gestureLive.needsPanReanchor = true;
+    if (!gestureLive.isPinching) {
+      commitViewport();
+    }
+  }, [commitViewport]);
 
   const onDoubleTapCanvas = useCallback(
     (x: number, y: number) => {
@@ -334,26 +414,31 @@ export default function EditorScreen() {
         animateViewport(2.5, x, y);
       }
     },
-    [animateViewport]
+    [animateViewport],
   );
 
   const pinchGesture = useMemo(
     () =>
       Gesture.Pinch()
         .enabled(session.hasImage)
-        .onStart(() => {
-          'worklet';
-          runOnJS(onPinchBegin)();
+        .onStart((e) => {
+          "worklet";
+          runOnJS(onPinchBegin)(e.focalX, e.focalY, e.numberOfPointers);
         })
         .onUpdate((e) => {
-          'worklet';
-          runOnJS(onPinchUpdate)(e.scale, e.focalX, e.focalY);
+          "worklet";
+          runOnJS(onPinchUpdate)(
+            e.scale,
+            e.focalX,
+            e.focalY,
+            e.numberOfPointers,
+          );
         })
-        .onEnd(() => {
-          'worklet';
-          runOnJS(commitViewport)();
+        .onFinalize(() => {
+          "worklet";
+          runOnJS(onPinchEnd)();
         }),
-    [onPinchBegin, onPinchUpdate, commitViewport, session.hasImage]
+    [onPinchBegin, onPinchUpdate, onPinchEnd, session.hasImage],
   );
 
   const panGesture = useMemo(
@@ -361,19 +446,27 @@ export default function EditorScreen() {
       Gesture.Pan()
         .enabled(session.hasImage)
         .minDistance(4)
-        .onStart(() => {
-          'worklet';
-          runOnJS(onPanBegin)();
+        .onStart((e) => {
+          "worklet";
+          runOnJS(onPanBegin)(
+            e.translationX,
+            e.translationY,
+            e.numberOfPointers,
+          );
         })
         .onUpdate((e) => {
-          'worklet';
-          runOnJS(onPanUpdate)(e.translationX, e.translationY);
+          "worklet";
+          runOnJS(onPanUpdate)(
+            e.translationX,
+            e.translationY,
+            e.numberOfPointers,
+          );
         })
-        .onEnd(() => {
-          'worklet';
-          runOnJS(commitViewport)();
+        .onFinalize(() => {
+          "worklet";
+          runOnJS(onPanEnd)();
         }),
-    [onPanBegin, onPanUpdate, commitViewport, session.hasImage]
+    [onPanBegin, onPanUpdate, onPanEnd, session.hasImage],
   );
 
   const doubleTapGesture = useMemo(
@@ -382,12 +475,12 @@ export default function EditorScreen() {
         .enabled(session.hasImage)
         .numberOfTaps(2)
         .onEnd((e, success) => {
-          'worklet';
+          "worklet";
           if (success) {
             runOnJS(onDoubleTapCanvas)(e.x, e.y);
           }
         }),
-    [onDoubleTapCanvas, session.hasImage]
+    [onDoubleTapCanvas, session.hasImage],
   );
 
   const longPressGesture = useMemo(
@@ -397,14 +490,14 @@ export default function EditorScreen() {
         .minDuration(180)
         .maxDistance(14)
         .onStart(() => {
-          'worklet';
+          "worklet";
           runOnJS(onLongPressCompareStart)();
         })
         .onFinalize(() => {
-          'worklet';
+          "worklet";
           runOnJS(onLongPressCompareEnd)();
         }),
-    [onLongPressCompareEnd, onLongPressCompareStart, session.hasImage]
+    [onLongPressCompareEnd, onLongPressCompareStart, session.hasImage],
   );
 
   const canvasGesture = useMemo(
@@ -412,9 +505,9 @@ export default function EditorScreen() {
       Gesture.Race(
         longPressGesture,
         doubleTapGesture,
-        Gesture.Simultaneous(pinchGesture, panGesture)
+        Gesture.Simultaneous(pinchGesture, panGesture),
       ),
-    [doubleTapGesture, longPressGesture, panGesture, pinchGesture]
+    [doubleTapGesture, longPressGesture, panGesture, pinchGesture],
   );
 
   // Sheet header vertical swipe to expand/collapse
@@ -423,14 +516,14 @@ export default function EditorScreen() {
       Gesture.Pan()
         .minDistance(12)
         .onEnd((e) => {
-          'worklet';
+          "worklet";
           if (e.translationY < -20) {
             runOnJS(setIsSheetExpanded)(true);
           } else if (e.translationY > 20) {
             runOnJS(setIsSheetExpanded)(false);
           }
         }),
-    []
+    [],
   );
 
   const handleCanvasLayout = (e: LayoutChangeEvent) => {
@@ -444,7 +537,7 @@ export default function EditorScreen() {
       session.activeRecipeId
         ? recipes.findIndex((r) => r.id === session.activeRecipeId)
         : -1,
-    [recipes, session.activeRecipeId]
+    [recipes, session.activeRecipeId],
   );
   const linkedRecipe = activeRecipeIdx >= 0 ? recipes[activeRecipeIdx] : null;
   const linkedSlotNumber = activeRecipeIdx >= 0 ? activeRecipeIdx + 1 : null;
@@ -457,7 +550,17 @@ export default function EditorScreen() {
         useDarkroomStore.getState().activeEditorSession.params;
       applyEditorParams({ ...currentParams, ...patch });
     },
-    [applyEditorParams]
+    [applyEditorParams],
+  );
+
+  const previewEditorParams = useDarkroomStore((s) => s.previewEditorParams);
+  const handleParamsPreview = useCallback(
+    (patch: Partial<EditableFilmParams>) => {
+      const currentParams =
+        useDarkroomStore.getState().activeEditorSession.params;
+      previewEditorParams({ ...currentParams, ...patch });
+    },
+    [previewEditorParams],
   );
 
   return (
@@ -473,7 +576,9 @@ export default function EditorScreen() {
           <>
             <HeaderIconButton
               disabled={isBusy}
-              onPress={() => pickAndOpenRawInEditor({ navigateToEditor: false })}
+              onPress={() =>
+                pickAndOpenRawInEditor({ navigateToEditor: false })
+              }
             >
               <ImportPhotoIcon size={20} tint={DarkroomColors.pureWhite} />
             </HeaderIconButton>
@@ -495,7 +600,7 @@ export default function EditorScreen() {
             <HeaderIconButton
               disabled={!session.hasImage || isBusy}
               active={isExportActive}
-              onPress={() => setExportStep('MENU')}
+              onPress={() => setExportStep("MENU")}
             >
               <ExportIcon
                 size={20}
@@ -510,7 +615,6 @@ export default function EditorScreen() {
             </HeaderIconButton>
           </>
         }
-        subtitle={session.hasImage ? session.exifText : undefined}
       />
 
       {/* 2. Native OpenGL / Metal Photo Canvas */}
@@ -530,7 +634,7 @@ export default function EditorScreen() {
                 }
                 badgeLabel={
                   linkedRecipe
-                    ? `${linkedSlotNumber ? `C${linkedSlotNumber} · ` : ''}${linkedRecipe.name}`
+                    ? `${linkedSlotNumber ? `C${linkedSlotNumber} · ` : ""}${linkedRecipe.name}`
                     : null
                 }
                 style={styles.emptyImportCard}
@@ -545,7 +649,7 @@ export default function EditorScreen() {
                 animateViewport(
                   1,
                   canvasSizeLive.width / 2,
-                  canvasSizeLive.height / 2
+                  canvasSizeLive.height / 2,
                 )
               }
             />
@@ -610,6 +714,7 @@ export default function EditorScreen() {
               <FilmParamsControls
                 params={params}
                 onChange={handleParamsChange}
+                onPreview={handleParamsPreview}
                 exposureMode="top"
                 showDynamicRange={false}
               />
@@ -676,7 +781,7 @@ export default function EditorScreen() {
             await exportEditorFullRes(`${result.slotTag} · ${name}`);
           } else {
             showToast(
-              `${result.updated ? 'Updated' : 'Saved'} ${result.slotTag} · ${name}`
+              `${result.updated ? "Updated" : "Saved"} ${result.slotTag} · ${name}`,
             );
           }
         }}
@@ -693,24 +798,24 @@ const styles = StyleSheet.create({
   canvasArea: {
     flex: 1,
     backgroundColor: DarkroomColors.pureBlack,
-    position: 'relative',
+    position: "relative",
   },
   emptyCanvasOverlay: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 28,
   },
   emptyImportCard: {
-    width: '100%',
+    width: "100%",
     maxWidth: 260,
   },
   zoomBadge: {
-    position: 'absolute',
+    position: "absolute",
     top: 10,
     left: 12,
     borderRadius: DarkroomRadii.pill,
-    backgroundColor: 'rgba(18, 18, 18, 0.8)',
+    backgroundColor: "rgba(18, 18, 18, 0.8)",
     borderWidth: 1,
     borderColor: DarkroomColors.outline,
     paddingHorizontal: 10,
@@ -719,21 +824,21 @@ const styles = StyleSheet.create({
   zoomBadgeText: {
     color: DarkroomColors.pureWhite,
     fontFamily: DarkroomFonts.monoMedium,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ["tabular-nums"],
     fontSize: 11,
   },
   compareBtn: {
-    position: 'absolute',
+    position: "absolute",
     top: 10,
     right: 12,
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(18, 18, 18, 0.8)',
+    backgroundColor: "rgba(18, 18, 18, 0.8)",
     borderWidth: 1,
     borderColor: DarkroomColors.outline,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   compareBtnActive: {
     borderColor: DarkroomColors.pureWhite,
@@ -745,7 +850,7 @@ const styles = StyleSheet.create({
     borderLeftWidth: 1,
     borderRightWidth: 1,
     borderColor: DarkroomColors.outlineSheet,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   sheetHeader: {
     paddingHorizontal: 16,
@@ -753,20 +858,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   dragHandle: {
-    alignSelf: 'center',
+    alignSelf: "center",
     width: 32,
     height: 2,
     borderRadius: 1,
     backgroundColor: DarkroomColors.white80,
   },
   sheetHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   sheetTitleLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   sheetTitleText: {
@@ -785,7 +890,8 @@ const styles = StyleSheet.create({
   },
   filmStripList: {
     paddingHorizontal: 14,
+    paddingTop: 14,
     gap: 12,
-    alignItems: 'flex-end',
+    alignItems: "flex-end",
   },
 });

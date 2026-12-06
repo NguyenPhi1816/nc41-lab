@@ -1,52 +1,52 @@
-import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
-import React, { useCallback, useMemo, useState } from 'react';
+import * as Clipboard from "expo-clipboard";
+import { router } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FlatList,
   Image,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
+  PixelRatio,
   Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
-} from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
-} from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { FILM_STOCK_META } from '@nc41-engine';
-import { ConfirmDeleteRecentModal } from '@/components/ConfirmDeleteModal';
+import { ConfirmDeleteRecentModal } from "@/components/ConfirmDeleteModal";
 import {
   DarkroomHeader,
   HeaderIconButton,
   HeaderTitle,
-} from '@/components/DarkroomHeader';
+} from "@/components/DarkroomHeader";
 import {
   BackArrowIcon,
   BookmarkIcon,
   InfoCircleIcon,
   ShareIcon,
   TrashIcon,
-} from '@/components/DarkroomIcons';
-import { FilmStockIcon } from '@/components/FilmStockIcon';
-import { MonoBadge } from '@/components/MonoBadge';
-import { PhotoInfoModal, PhotoRecipeModal } from '@/components/ViewerModals';
+} from "@/components/DarkroomIcons";
+import { FilmStockIcon } from "@/components/FilmStockIcon";
+import { PhotoInfoModal, PhotoRecipeModal } from "@/components/ViewerModals";
 import {
   createRecipeFromParams,
   getRecentViewerSourcePill,
   toShareableText,
   type RecentEdit,
-} from '@/storage/darkroomStorage';
-import { useDarkroomStore } from '@/store/useDarkroomStore';
-import { DarkroomColors, DarkroomFonts, DarkroomRadii } from '@/theme/darkroom';
-import { buildViewerTechLine, toImageUri } from '@/utils/formatters';
+} from "@/storage/darkroomStorage";
+import { useDarkroomStore } from "@/store/useDarkroomStore";
+import { DarkroomColors, DarkroomFonts, DarkroomRadii } from "@/theme/darkroom";
+import { buildViewerTechLine, toImageUri } from "@/utils/formatters";
+import { FILM_STOCK_META } from "@nc41-engine";
 
 interface ZoomablePhotoSlideProps {
   photo: RecentEdit;
@@ -69,17 +69,21 @@ function ZoomablePhotoSlide({
   const savedY = useSharedValue(0);
 
   const [isZoomed, setIsZoomed] = useState(false);
+  const [neededTier, setNeededTier] = useState(1);
+  const reportScale = useCallback((s: number) => {
+    setNeededTier((prev) => Math.max(prev, s > 3 ? 5 : s > 1.02 ? 2 : 1));
+  }, []);
 
   const updateZoomFlag = useCallback(
     (zoomed: boolean) => {
       setIsZoomed(zoomed);
       onZoomStateChange(zoomed);
     },
-    [onZoomStateChange]
+    [onZoomStateChange],
   );
 
   const clampPan = (tx: number, ty: number, z: number) => {
-    'worklet';
+    "worklet";
     const maxX = Math.max(0, ((z - 1) * width) / 2);
     const maxY = Math.max(0, ((z - 1) * height) / 2);
     return {
@@ -92,11 +96,11 @@ function ZoomablePhotoSlide({
     () =>
       Gesture.Pinch()
         .onStart(() => {
-          'worklet';
+          "worklet";
           savedScale.set(scale.get());
         })
         .onUpdate((e) => {
-          'worklet';
+          "worklet";
           const next = Math.min(Math.max(savedScale.get() * e.scale, 1), 5);
           scale.set(next);
           const clamped = clampPan(translateX.get(), translateY.get(), next);
@@ -105,7 +109,7 @@ function ZoomablePhotoSlide({
           runOnJS(updateZoomFlag)(next > 1.02);
         })
         .onEnd(() => {
-          'worklet';
+          "worklet";
           if (scale.get() <= 1.02) {
             scale.set(withTiming(1, { duration: 180 }));
             translateX.set(withTiming(0, { duration: 180 }));
@@ -119,10 +123,11 @@ function ZoomablePhotoSlide({
             savedX.set(translateX.get());
             savedY.set(translateY.get());
             runOnJS(updateZoomFlag)(true);
+            runOnJS(reportScale)(scale.get());
           }
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [width, height, updateZoomFlag]
+    [width, height, updateZoomFlag],
   );
 
   const panGesture = useMemo(
@@ -130,27 +135,27 @@ function ZoomablePhotoSlide({
       Gesture.Pan()
         .enabled(isZoomed)
         .onStart(() => {
-          'worklet';
+          "worklet";
           savedX.set(translateX.get());
           savedY.set(translateY.get());
         })
         .onUpdate((e) => {
-          'worklet';
+          "worklet";
           const clamped = clampPan(
             savedX.get() + e.translationX,
             savedY.get() + e.translationY,
-            scale.get()
+            scale.get(),
           );
           translateX.set(clamped.x);
           translateY.set(clamped.y);
         })
         .onEnd(() => {
-          'worklet';
+          "worklet";
           savedX.set(translateX.get());
           savedY.set(translateY.get());
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isZoomed, width, height]
+    [isZoomed, width, height],
   );
 
   const doubleTapGesture = useMemo(
@@ -158,7 +163,7 @@ function ZoomablePhotoSlide({
       Gesture.Tap()
         .numberOfTaps(2)
         .onEnd((e, success) => {
-          'worklet';
+          "worklet";
           if (!success) return;
           if (scale.get() > 1.02) {
             scale.set(withTiming(1, { duration: 220 }));
@@ -175,7 +180,7 @@ function ZoomablePhotoSlide({
             const clamped = clampPan(
               -cx * (target - 1),
               -cy * (target - 1),
-              target
+              target,
             );
             scale.set(withTiming(target, { duration: 220 }));
             translateX.set(withTiming(clamped.x, { duration: 220 }));
@@ -184,38 +189,95 @@ function ZoomablePhotoSlide({
             savedX.set(clamped.x);
             savedY.set(clamped.y);
             runOnJS(updateZoomFlag)(true);
+            runOnJS(reportScale)(target);
           }
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [width, height, updateZoomFlag]
+    [width, height, updateZoomFlag],
   );
 
   const composed = useMemo(
     () =>
       Gesture.Race(
         doubleTapGesture,
-        Gesture.Simultaneous(pinchGesture, panGesture)
+        Gesture.Simultaneous(pinchGesture, panGesture),
       ),
-    [doubleTapGesture, pinchGesture, panGesture]
+    [doubleTapGesture, pinchGesture, panGesture],
   );
+
+  const thumbUri = toImageUri(photo.thumbnailPath);
+  const ensureViewerPreview = useDarkroomStore((s) => s.ensureViewerPreview);
+  const { width: dw, height: dh } = useWindowDimensions();
+  const baseEdge = Math.ceil(Math.max(dw, dh) * PixelRatio.get());
+  const photoKey = `${photo.id}_${photo.updatedAt}`;
+  const [shown, setShown] = useState<{
+    key: string;
+    tier: number;
+    uri: string;
+  } | null>(null);
+  const current = shown?.key === photoKey ? shown : null;
+  const previewUri = current?.uri ?? null;
+  // Layout is enlarged by the tier so the native decoder keeps full detail,
+  // then scaled back down via the transform.
+  const layoutK = current?.tier ?? 1;
 
   const animatedImgStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: translateX.get() },
       { translateY: translateY.get() },
-      { scale: scale.get() },
+      { scale: scale.get() / layoutK },
     ],
   }));
 
-  const uri = toImageUri(photo.thumbnailPath);
+  // Progressive levels of detail: fit-to-screen, then 2x, then 5x. Each is
+  // rendered on demand and cached on disk, so repeats are instant.
+  useEffect(() => {
+    let cancelled = false;
+    const tiers = [1, 2, 5].filter((t) => t <= neededTier);
+    (async () => {
+      for (const t of tiers) {
+        const u = await ensureViewerPreview(
+          photo,
+          Math.min(4096, baseEdge * t),
+        );
+        if (cancelled) return;
+        if (u) {
+          setShown((prev) =>
+            prev && prev.key === photoKey && prev.tier >= t
+              ? prev
+              : { key: photoKey, tier: t, uri: u },
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ensureViewerPreview, photo.id, photo.updatedAt, neededTier, baseEdge]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const uri = previewUri ?? thumbUri;
 
   return (
     <GestureDetector gesture={composed}>
       <View style={[styles.slideContainer, { width, height }]}>
         {uri ? (
-          <Animated.View style={[styles.slideInner, animatedImgStyle]}>
+          <Animated.View
+            style={[
+              styles.slideInner,
+              {
+                width: width * layoutK,
+                height: height * layoutK,
+                left: (-width * (layoutK - 1)) / 2,
+                top: (-height * (layoutK - 1)) / 2,
+              },
+              animatedImgStyle,
+            ]}
+          >
             <Image
-              source={{ uri: `${uri}?t=${photo.updatedAt}` }}
+              source={{
+                uri: previewUri ? previewUri : `${uri}?t=${photo.updatedAt}`,
+              }}
+              fadeDuration={0}
               style={styles.slideImage}
               resizeMode="contain"
             />
@@ -241,7 +303,7 @@ export default function PhotoViewerScreen() {
   const shareRecentPhotos = useDarkroomStore((s) => s.shareRecentPhotos);
   const deleteRecentEdits = useDarkroomStore((s) => s.deleteRecentEdits);
   const saveRecipeFromViewerPhoto = useDarkroomStore(
-    (s) => s.saveRecipeFromViewerPhoto
+    (s) => s.saveRecipeFromViewerPhoto,
   );
   const showToast = useDarkroomStore((s) => s.showToast);
 
@@ -266,7 +328,7 @@ export default function PhotoViewerScreen() {
 
   const canvasHeight = Math.max(
     240,
-    screenHeight - insets.top - insets.bottom - 180
+    screenHeight - insets.top - insets.bottom - 180,
   );
 
   const handleMomentumScrollEnd = useCallback(
@@ -274,7 +336,7 @@ export default function PhotoViewerScreen() {
       if (screenWidth <= 0 || viewerPhotos.length === 0) return;
       const idx = Math.min(
         Math.max(Math.round(e.nativeEvent.contentOffset.x / screenWidth), 0),
-        viewerPhotos.length - 1
+        viewerPhotos.length - 1,
       );
       const target = viewerPhotos[idx];
       if (target && target.id !== viewerPhotoId) {
@@ -282,7 +344,13 @@ export default function PhotoViewerScreen() {
         setIsZoomed(false);
       }
     },
-    [screenWidth, setViewerTarget, viewerPhotoId, viewerPhotoListIds, viewerPhotos]
+    [
+      screenWidth,
+      setViewerTarget,
+      viewerPhotoId,
+      viewerPhotoListIds,
+      viewerPhotos,
+    ],
   );
 
   if (!currentPhoto) {
@@ -319,7 +387,6 @@ export default function PhotoViewerScreen() {
             <HeaderTitle style={styles.photoTitle}>
               {currentPhoto.displayName}
             </HeaderTitle>
-            <MonoBadge label={sourcePill} mutedText />
           </>
         }
         right={
@@ -364,29 +431,16 @@ export default function PhotoViewerScreen() {
           { paddingBottom: Math.max(insets.bottom, 12) + 8 },
         ]}
       >
-        <View style={styles.techRow}>
-          <FilmStockIcon
-            stock={currentPhoto.filmStock}
-            width={36}
-            height={27}
-          />
-          <View style={styles.techTextCol}>
-            <Text style={styles.techLine} numberOfLines={1}>
-              {techLine}
-            </Text>
-            <Text style={styles.exifLine} numberOfLines={1}>
-              {currentPhoto.exifSummary} · {currentPhoto.megapixelsText}
-            </Text>
-          </View>
-        </View>
-
         <View style={styles.actionBar}>
           <Pressable
             onPress={async () => {
-              router.push('/editor');
+              router.push("/editor");
               await openRecentInEditor(currentPhoto);
             }}
-            style={({ pressed }) => [styles.editPill, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.editPill,
+              pressed && styles.pressed,
+            ]}
           >
             <Text style={styles.editPillText}>Edit</Text>
           </Pressable>
@@ -439,11 +493,11 @@ export default function PhotoViewerScreen() {
             FILM_STOCK_META[currentPhoto.filmStock].displayName,
             currentPhoto.filmStock,
             currentPhoto.params,
-            false
+            false,
           );
           await Clipboard.setStringAsync(toShareableText(tempRecipe));
           setShowRecipeSheet(false);
-          showToast('Copied recipe');
+          showToast("Copied recipe");
         }}
         onSaveRecipe={async (defaultName) => {
           setShowRecipeSheet(false);
@@ -482,27 +536,26 @@ const styles = StyleSheet.create({
   },
   pagerWrap: {
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
   },
   slideContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
   },
   slideInner: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
+    position: "absolute",
+    alignItems: "center",
+    justifyContent: "center",
   },
   slideImage: {
-    width: '100%',
-    height: '100%',
+    width: "100%",
+    height: "100%",
   },
   emptyCenter: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   emptyText: {
     color: DarkroomColors.muted,
@@ -512,14 +565,14 @@ const styles = StyleSheet.create({
   bottomHud: {
     backgroundColor: DarkroomColors.pureBlack,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(38, 38, 38, 0.7)',
+    borderTopColor: "rgba(38, 38, 38, 0.7)",
     paddingHorizontal: 16,
     paddingTop: 12,
     gap: 14,
   },
   techRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
   techTextCol: {
@@ -529,18 +582,18 @@ const styles = StyleSheet.create({
   techLine: {
     color: DarkroomColors.pureWhite,
     fontFamily: DarkroomFonts.monoMedium,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ["tabular-nums"],
     fontSize: 12,
   },
   exifLine: {
     color: DarkroomColors.muted,
     fontFamily: DarkroomFonts.mono,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ["tabular-nums"],
     fontSize: 11,
   },
   actionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
   editPill: {
@@ -548,8 +601,8 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: DarkroomRadii.pill,
     backgroundColor: DarkroomColors.pureWhite,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   editPillText: {
     color: DarkroomColors.pureBlack,
@@ -563,8 +616,8 @@ const styles = StyleSheet.create({
     backgroundColor: DarkroomColors.surfaceHigh,
     borderWidth: 1,
     borderColor: DarkroomColors.outline,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   pressed: {
     opacity: 0.82,

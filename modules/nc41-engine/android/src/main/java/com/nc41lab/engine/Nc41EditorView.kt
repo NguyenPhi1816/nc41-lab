@@ -29,6 +29,10 @@ class Nc41EditorView(
     @Volatile
     private var attachedRenderer: FilmRenderer? = null
 
+    private val delayedBakeRunnable = Runnable {
+        glSurfaceView.requestRender()
+    }
+
     init {
         addView(glSurfaceView)
         appContext.registry.getModule<Nc41EngineModule>()?.attachEditorView(this)
@@ -42,6 +46,11 @@ class Nc41EditorView(
     fun bindRenderer(renderer: FilmRenderer) {
         if (attachedRenderer === renderer) return
         attachedRenderer = renderer
+        renderer.renderRequester = { glSurfaceView.requestRender() }
+        renderer.delayedRenderRequester = { delayMs ->
+            glSurfaceView.removeCallbacks(delayedBakeRunnable)
+            glSurfaceView.postDelayed(delayedBakeRunnable, delayMs)
+        }
         glSurfaceView.setRenderer(renderer)
         glSurfaceView.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
         glSurfaceView.onResume()
@@ -52,6 +61,7 @@ class Nc41EditorView(
     }
 
     fun onPauseView() {
+        glSurfaceView.removeCallbacks(delayedBakeRunnable)
         if (attachedRenderer != null) {
             runCatching { glSurfaceView.onPause() }
         }
@@ -65,6 +75,7 @@ class Nc41EditorView(
     }
 
     fun releaseView() {
+        glSurfaceView.removeCallbacks(delayedBakeRunnable)
         if (attachedRenderer != null) {
             runCatching { glSurfaceView.onPause() }
             attachedRenderer = null

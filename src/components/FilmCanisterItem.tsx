@@ -1,15 +1,15 @@
-import React, { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
-} from 'react-native-reanimated';
+} from "react-native-reanimated";
 
-import { FILM_STOCK_META, FilmStockId } from '@nc41-engine';
-import { DarkroomColors, DarkroomFonts, DarkroomRadii } from '@/theme/darkroom';
-import { FilmStockIcon } from './FilmStockIcon';
+import { DarkroomColors, DarkroomFonts, DarkroomRadii } from "@/theme/darkroom";
+import { FILM_STOCK_META, FilmStockId } from "@nc41-engine";
+import { FilmStockIcon } from "./FilmStockIcon";
 
 export interface FilmCanisterItemProps {
   stock: FilmStockId;
@@ -64,12 +64,6 @@ export function FilmCanisterItem({
           >
             {label}
           </Text>
-          <View
-            style={[
-              styles.underline,
-              { width: selected ? 36 : 0, opacity: selected ? 1 : 0 },
-            ]}
-          />
         </View>
       </Animated.View>
     </Pressable>
@@ -79,7 +73,7 @@ export function FilmCanisterItem({
 const styles = StyleSheet.create({
   container: {
     minWidth: 74,
-    alignItems: 'center',
+    alignItems: "center",
   },
   imageBox: {
     width: 68,
@@ -87,20 +81,21 @@ const styles = StyleSheet.create({
     borderRadius: DarkroomRadii.filmBox,
     paddingHorizontal: 5,
     paddingVertical: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   imageBoxSelected: {
     backgroundColor: DarkroomColors.surfaceLow,
     borderWidth: 1,
     borderColor: DarkroomColors.pureWhite,
+    borderRadius: 8,
   },
   imageBoxIdle: {
-    backgroundColor: 'transparent',
+    backgroundColor: "transparent",
   },
   labelGroup: {
     marginTop: 5,
-    alignItems: 'center',
+    alignItems: "center",
   },
   label: {
     color: DarkroomColors.pureWhite,
