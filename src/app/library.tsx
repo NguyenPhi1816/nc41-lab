@@ -26,30 +26,16 @@ import {
   ShareIcon,
   TrashIcon,
 } from '@/components/DarkroomIcons';
-import {
-  FilterPillBar,
-  type FilterPillOption,
-} from '@/components/FilterPillBar';
 import { MonoBadge } from '@/components/MonoBadge';
 import { PhotoTile } from '@/components/PhotoTile';
 import {
   hasRecentExportedJpeg,
-  PhotoSource,
   type RecentEdit,
 } from '@/storage/darkroomStorage';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import { DarkroomColors, DarkroomFonts, DarkroomRadii } from '@/theme/darkroom';
-import {
-  groupPhotosByDateLabel,
-  type PhotoSourceFilter,
-} from '@/utils/formatters';
+import { groupPhotosByDateLabel } from '@/utils/formatters';
 import { triggerDetentTick } from '@/utils/haptics';
-
-const FILTER_OPTIONS: readonly FilterPillOption<PhotoSourceFilter>[] = [
-  { key: 'ALL', label: 'All' },
-  { key: 'CAMERA', label: 'Camera' },
-  { key: 'IMPORTED', label: 'Imported' },
-];
 
 export default function PhotoLibraryScreen() {
   const insets = useSafeAreaInsets();
@@ -63,20 +49,12 @@ export default function PhotoLibraryScreen() {
   );
   const deleteRecentEdits = useDarkroomStore((s) => s.deleteRecentEdits);
 
-  const [sourceFilter, setSourceFilter] = useState<PhotoSourceFilter>('ALL');
   const [columns, setColumns] = useState<2 | 3>(2);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBatchDeleteModal, setShowBatchDeleteModal] = useState(false);
 
-  const filteredPhotos = useMemo(() => {
-    if (sourceFilter === 'ALL') return recentEdits;
-    return recentEdits.filter((item) =>
-      sourceFilter === 'CAMERA'
-        ? item.source === PhotoSource.CAMERA
-        : item.source === PhotoSource.IMPORTED
-    );
-  }, [recentEdits, sourceFilter]);
+  const filteredPhotos = recentEdits;
 
   const sections = useMemo(
     () => groupPhotosByDateLabel(filteredPhotos),
@@ -188,13 +166,6 @@ export default function PhotoLibraryScreen() {
           }
         />
       )}
-
-      {/* Source Filter Strip */}
-      <FilterPillBar
-        options={FILTER_OPTIONS}
-        selected={sourceFilter}
-        onSelect={setSourceFilter}
-      />
 
       {/* Date-Grouped Grid */}
       <ScrollView

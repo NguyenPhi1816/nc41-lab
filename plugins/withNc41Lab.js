@@ -71,18 +71,6 @@ function withNc41AndroidManifest(config) {
       'android:glEsVersion': '0x00030000',
       'android:required': 'true',
     });
-    ensureUsesFeature(manifest, {
-      'android:name': 'android.hardware.camera',
-      'android:required': 'false',
-    });
-    ensureUsesFeature(manifest, {
-      'android:name': 'android.hardware.camera.autofocus',
-      'android:required': 'false',
-    });
-    ensureUsesFeature(manifest, {
-      'android:name': 'android.hardware.camera.raw',
-      'android:required': 'false',
-    });
 
     return modConfig;
   });

@@ -532,7 +532,6 @@ export default function HomeScreen() {
       <DarkroomActionBottomSheet
         visible={showActionSheet}
         onDismiss={() => setShowActionSheet(false)}
-        onCameraPress={() => router.push("/camera")}
         onImportRawPress={() => openImportEditor()}
         onNewRecipePress={() => {
           setEditingRecipeId(null);

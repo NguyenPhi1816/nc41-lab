@@ -1,5 +1,4 @@
 import {
-  CameraProStops,
   DYNAMIC_RANGE_META,
   FILM_STOCK_META,
   type FilmParams,
@@ -12,7 +11,8 @@ import type { CustomRecipe, RecentEdit } from '@/storage/darkroomStorage';
  */
 export function formatEv(ev: number): string {
   const clean = Math.abs(ev) < 0.05 ? 0 : ev;
-  return CameraProStops.formatEv(clean);
+  const sign = clean >= 0 ? '+' : '-';
+  return `${sign}${Math.abs(clean).toFixed(1)}`;
 }
 
 /**
@@ -89,8 +89,6 @@ export function buildViewerTechLine(
   }
   return parts.join(' · ');
 }
-
-export type PhotoSourceFilter = 'ALL' | 'CAMERA' | 'IMPORTED';
 
 export function groupPhotosByDateLabel(
   photos: RecentEdit[]

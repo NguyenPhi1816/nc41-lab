@@ -1,4 +1,3 @@
-import AVFoundation
 import ExpoModulesCore
 import Foundation
 
@@ -18,53 +17,6 @@ public final class Nc41EngineModule: Module {
   private var lutCache: [String: CubeLut] = [:]
   private var cachedLutEntries: [LutEntry] = []
 
-  // =========================================================================
-  // Camera & Background Develop State
-  // =========================================================================
-
-  private let previewRenderer = CameraPreviewRenderer()
-  private weak var activeCameraView: Nc41CameraView? = nil
-  private var cameraDesiredActive: Bool = false
-  private var activeAspectRatio: CameraAspectRatio = .RATIO_3_4
-  private var activeCameraRecipe: CameraRecipeConfig = CameraRecipeConfig()
-  private var activeCameraLutPath: String? = nil
-
-  private let capturePromiseLock = NSLock()
-  private var pendingCapturePromise: Promise? = nil
-
-  private lazy var developQueue: RawDevelopQueue = RawDevelopQueue(
-    onStateChanged: { [weak self] state in
-      self?.sendEvent("onDevelopQueueState", state.toDict())
-    },
-    onPhotoDeveloped: { [weak self] entryMap in
-      self?.sendEvent("onPhotoDeveloped", entryMap)
-    }
-  )
-
-  private lazy var cameraController: ProCameraController = ProCameraController(
-    onHardwareReady: { [weak self] info in
-      self?.sendEvent("onLensesDiscovered", info.toDict())
-    },
-    onLivePixelBuffer: { [weak self] pixelBuffer in
-      guard let self else { return }
-      self.previewRenderer.enqueueLivePixelBuffer(pixelBuffer)
-      self.activeCameraView?.requestRender()
-    },
-    onExposureTelemetry: { [weak self] telemetry in
-      self?.sendEvent("onTelemetry", telemetry.toDict())
-    },
-    onError: { [weak self] message in
-      guard let self else { return }
-      let promiseToReject: Promise? = self.capturePromiseLock.ncSync {
-        let p = self.pendingCapturePromise
-        self.pendingCapturePromise = nil
-        return p
-      }
-      promiseToReject?.reject("CAPTURE_ERROR", message)
-      self.sendEvent("onCameraError", ["message": message])
-    }
-  )
-
   // MARK: - View Attachment Helpers
 
   internal func attachEditorView(_ view: Nc41EditorView) {
@@ -78,28 +30,6 @@ public final class Nc41EngineModule: Module {
       if activeEditorView === view {
         activeEditorView = nil
       }
-    }
-  }
-
-  internal func attachCameraView(_ view: Nc41CameraView) {
-    stateLock.ncSync { activeCameraView = view }
-    view.bindRenderer(previewRenderer)
-    view.requestRender()
-    let shouldStart = stateLock.ncSync { cameraDesiredActive }
-    if shouldStart && AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
-      cameraController.start()
-    }
-  }
-
-  internal func detachCameraView(_ view: Nc41CameraView) {
-    let wasActive = stateLock.ncSync { () -> Bool in
-      guard activeCameraView === view else { return false }
-      activeCameraView = nil
-      return true
-    }
-    if wasActive {
-      cameraController.stop()
-      previewRenderer.clearLiveFrame()
     }
   }
 
@@ -128,7 +58,6 @@ public final class Nc41EngineModule: Module {
     if !existing.isEmpty { return existing }
     let loaded = CubeLutLoader.listOfficialFujifilmLuts()
     stateLock.ncSync { cachedLutEntries = loaded }
-    developQueue.updateFilmEntries(loaded)
     return loaded
   }
 
@@ -161,48 +90,18 @@ public final class Nc41EngineModule: Module {
   public func definition() -> ModuleDefinition {
     Name("Nc41Engine")
 
-    Events(
-      "onLensesDiscovered",
-      "onTelemetry",
-      "onDevelopQueueState",
-      "onPhotoDeveloped",
-      "onCameraError"
-    )
-
-    OnCreate {
-      _ = self.developQueue
-    }
-
     OnAppEntersBackground {
-      let desired = self.stateLock.ncSync { self.cameraDesiredActive }
-      if desired {
-        self.cameraController.stop()
-        self.previewRenderer.clearLiveFrame()
-      }
-      self.activeCameraView?.onPauseView()
       self.activeEditorView?.onPauseView()
     }
 
     OnAppBecomesActive {
       self.activeEditorView?.onResumeView()
-      self.activeCameraView?.onResumeView()
-      let shouldRestart = self.stateLock.ncSync {
-        self.cameraDesiredActive && self.activeCameraView != nil
-      }
-      if shouldRestart && AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
-        self.cameraController.start()
-      }
     }
 
     OnDestroy {
-      self.stateLock.ncSync { self.cameraDesiredActive = false }
-      self.cameraController.stop()
-      self.previewRenderer.clearLiveFrame()
       self.activeEditorView?.releaseView()
-      self.activeCameraView?.releaseView()
       self.stateLock.ncSync {
         self.activeEditorView = nil
-        self.activeCameraView = nil
       }
     }
 
@@ -437,169 +336,6 @@ public final class Nc41EngineModule: Module {
     }
 
     // =======================================================================
-    // Camera & Background Develop API
-    // =======================================================================
-
-    AsyncFunction("startCamera") { (promise: Promise) in
-      let beginCamera: () -> Void = {
-        self.stateLock.ncSync { self.cameraDesiredActive = true }
-        _ = self.developQueue
-        self.activeCameraView?.onResumeView()
-        let lenses = self.cameraController.discoverLensesSnapshot()
-        if self.cameraController.hardwareInfo.availableLenses.isEmpty && !lenses.isEmpty {
-          var info = self.cameraController.hardwareInfo
-          info.availableLenses = lenses
-          info.activeLens = info.activeLens
-            ?? lenses.first(where: { abs($0.displayZoom - 1.0) < 0.05 })
-            ?? lenses.first
-          self.sendEvent("onLensesDiscovered", info.toDict())
-        }
-        self.cameraController.start()
-        promise.resolve(true)
-      }
-
-      let status = AVCaptureDevice.authorizationStatus(for: .video)
-      switch status {
-      case .authorized:
-        beginCamera()
-      case .notDetermined:
-        AVCaptureDevice.requestAccess(for: .video) { granted in
-          if granted {
-            beginCamera()
-          } else {
-            promise.reject("CAMERA_PERMISSION_DENIED", "Camera permission is required")
-          }
-        }
-      default:
-        promise.reject("CAMERA_PERMISSION_DENIED", "Camera permission is required")
-      }
-    }
-
-    AsyncFunction("stopCamera") { (promise: Promise) in
-      self.stateLock.ncSync { self.cameraDesiredActive = false }
-      self.cameraController.stop()
-      self.previewRenderer.clearLiveFrame()
-      let pending: Promise? = self.capturePromiseLock.ncSync {
-        let p = self.pendingCapturePromise
-        self.pendingCapturePromise = nil
-        return p
-      }
-      pending?.reject("CAPTURE_CANCELLED", "Camera stopped")
-      self.activeCameraView?.onPauseView()
-      promise.resolve(nil)
-    }
-
-    AsyncFunction("selectLens") { (lensId: String) -> Bool in
-      return self.cameraController.selectLensById(lensId)
-    }
-
-    Function("setAspectRatio") { (ratio: String) in
-      self.stateLock.ncSync {
-        self.activeAspectRatio = CameraAspectRatio.fromAny(ratio)
-      }
-    }
-
-    Function("setFlashEnabled") { (enabled: Bool) in
-      self.cameraController.setFlashEnabled(enabled)
-    }
-
-    Function("setZoomRatio") { (ratio: Double) in
-      self.cameraController.setZoomRatio(Float(ratio))
-    }
-
-    Function("focusAt") { (x: Double, y: Double) in
-      let nx = Float(max(0.05, min(0.95, x)))
-      let ny = Float(max(0.05, min(0.95, y)))
-
-      let hw = self.cameraController.hardwareInfo
-      let uprightW = Float(min(hw.previewWidth, hw.previewHeight))
-      let uprightH = Float(max(hw.previewWidth, hw.previewHeight))
-      let uprightAspect = max(0.1, uprightW / max(1.0, uprightH))
-      let targetRatio = self.stateLock.ncSync { self.activeAspectRatio.ratioWidthOverHeight }
-
-      let cropX = (uprightAspect > targetRatio) ? (targetRatio / uprightAspect) : 1.0
-      let cropY = (uprightAspect > targetRatio) ? 1.0 : (uprightAspect / targetRatio)
-      let sensorNx = max(0.05, min(0.95, (nx - 0.5) * cropX + 0.5))
-      let sensorNy = max(0.05, min(0.95, (ny - 0.5) * cropY + 0.5))
-      self.cameraController.focusAt(normalizedX: sensorNx, normalizedY: sensorNy)
-    }
-
-    Function("setProExposure") { (settingsMap: [String: Any]) in
-      self.cameraController.setProExposureSettings(ProExposureSettings.fromDict(settingsMap))
-    }
-
-    AsyncFunction("setCameraRecipe") { (recipeMap: [String: Any], lutAssetPath: String?) -> Bool in
-      let recipe = CameraRecipeConfig.fromDict(recipeMap)
-      let resolvedPath: String?
-      if let path = lutAssetPath?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty {
-        resolvedPath = path
-      } else {
-        resolvedPath = self.ensureLutEntries().first(where: { $0.stockId == recipe.filmStock })?.assetPath
-      }
-
-      let lut = try self.loadLutCached(resolvedPath, fallbackStock: recipe.filmStock)
-
-      self.stateLock.ncSync {
-        self.activeCameraRecipe = recipe
-        self.activeCameraLutPath = resolvedPath
-      }
-
-      var nextParams = recipe.toFilmParams(current: self.previewRenderer.params)
-      nextParams.exposureEv = recipe.includeExposure ? recipe.exposureEv : 0.0
-      nextParams.lutStrength = 1.0
-      nextParams.lutExpectsSrgb = lut.map { !$0.isLinearInputDefault } ?? true
-      nextParams.showOriginal = false
-
-      self.previewRenderer.params = nextParams
-      self.previewRenderer.setLut(lut)
-      self.activeCameraView?.requestRender()
-      return true
-    }
-
-    Function("setCameraBypassFilter") { (bypass: Bool) in
-      self.previewRenderer.bypassFilter = bypass
-      self.activeCameraView?.requestRender()
-    }
-
-    AsyncFunction("capturePhoto") { (promise: Promise) in
-      let alreadyBusy: Bool = self.capturePromiseLock.ncSync {
-        if self.pendingCapturePromise != nil {
-          return true
-        }
-        self.pendingCapturePromise = promise
-        return false
-      }
-      if alreadyBusy {
-        promise.reject("CAPTURE_BUSY", "A photo capture is already in progress")
-        return
-      }
-
-      let recipeSnapshot = self.stateLock.ncSync { self.activeCameraRecipe }
-      let lutPathSnapshot = self.stateLock.ncSync { self.activeCameraLutPath }
-      let ratioSnapshot = self.stateLock.ncSync { self.activeAspectRatio }
-
-      self.cameraController.capturePhoto { [weak self] payload in
-        guard let self else { return }
-        self.developQueue.enqueue(
-          payload: payload,
-          recipe: recipeSnapshot,
-          lutAssetPath: lutPathSnapshot,
-          aspectRatio: ratioSnapshot
-        )
-        let toResolve: Promise? = self.capturePromiseLock.ncSync {
-          let p = self.pendingCapturePromise
-          self.pendingCapturePromise = nil
-          return p
-        }
-        toResolve?.resolve([
-          "filePath": payload.tempFileUrl.absoluteString,
-          "isRawDng": payload.isRawDng,
-          "zoomRatio": Double(payload.zoomRatio),
-        ])
-      }
-    }
-
-    // =======================================================================
     // Native Metal Views
     // =======================================================================
 
@@ -611,33 +347,6 @@ public final class Nc41EngineModule: Module {
           view.onPauseView()
         } else {
           view.onResumeView()
-        }
-      }
-    }
-
-    View(Nc41CameraView.self) {
-      ViewName("Nc41CameraView")
-
-      Prop("paused") { (view: Nc41CameraView, paused: Bool?) in
-        if paused == true {
-          view.onPauseView()
-        } else {
-          view.onResumeView()
-        }
-      }
-
-      Prop("bypassFilter") { (_: Nc41CameraView, bypass: Bool?) in
-        if let bypass {
-          self.previewRenderer.bypassFilter = bypass
-          self.activeCameraView?.requestRender()
-        }
-      }
-
-      Prop("aspectRatio") { (_: Nc41CameraView, ratio: String?) in
-        if let ratio, !ratio.isEmpty {
-          self.stateLock.ncSync {
-            self.activeAspectRatio = CameraAspectRatio.fromAny(ratio)
-          }
         }
       }
     }

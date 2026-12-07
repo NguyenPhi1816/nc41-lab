@@ -1,8 +1,8 @@
 Pod::Spec.new do |s|
   s.name           = 'Nc41Engine'
   s.version        = '1.0.0'
-  s.summary        = 'NC41 Lab native RAW, 3D LUT, Metal shader, and Pro Camera engine'
-  s.description    = 'Local Expo Module for NC41 Lab RAW decoding (LibRaw 0.21.2), Fujifilm 3D LUT processing (Metal), and manual AVFoundation camera capture.'
+  s.summary        = 'NC41 Lab native RAW, 3D LUT, and Metal shader darkroom engine'
+  s.description    = 'Local Expo Module for NC41 Lab RAW decoding (LibRaw 0.21.2) and Fujifilm 3D LUT processing (Metal).'
   s.author         = 'NC41 Lab'
   s.homepage       = 'https://github.com/nc41lab/app'
   s.platforms      = {
@@ -32,7 +32,6 @@ Pod::Spec.new do |s|
   s.frameworks = [
     'Metal',
     'MetalKit',
-    'AVFoundation',
     'CoreImage',
     'CoreMedia',
     'CoreVideo',

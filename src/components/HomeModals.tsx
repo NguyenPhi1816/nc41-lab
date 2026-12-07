@@ -15,7 +15,6 @@ import {
 } from './DarkroomBottomSheet';
 import {
   ApertureLogoIcon,
-  CameraOutlineIcon,
   FolderOutlineIcon,
   SlidersHeaderIcon,
 } from './DarkroomIcons';
@@ -24,7 +23,6 @@ import { FilmStockIcon } from './FilmStockIcon';
 export interface DarkroomActionBottomSheetProps {
   visible: boolean;
   onDismiss: () => void;
-  onCameraPress: () => void;
   onImportRawPress: () => void;
   onNewRecipePress: () => void;
 }
@@ -32,7 +30,6 @@ export interface DarkroomActionBottomSheetProps {
 export function DarkroomActionBottomSheet({
   visible,
   onDismiss,
-  onCameraPress,
   onImportRawPress,
   onNewRecipePress,
 }: DarkroomActionBottomSheetProps) {
@@ -42,20 +39,9 @@ export function DarkroomActionBottomSheet({
         <SheetActionRow
           variant="primary"
           tall
-          icon={<CameraOutlineIcon size={20} tint={DarkroomColors.pureBlack} />}
-          label="Camera"
-          trailing={<Text style={styles.primarySheetTag}>RAW</Text>}
-          onPress={() => {
-            onDismiss();
-            onCameraPress();
-          }}
-        />
-
-        <SheetActionRow
-          tall
-          icon={<FolderOutlineIcon size={20} tint={DarkroomColors.pureWhite} />}
+          icon={<FolderOutlineIcon size={20} tint={DarkroomColors.pureBlack} />}
           label="Import RAW"
-          trailing={<Text style={styles.secondarySheetTag}>RAF · DNG</Text>}
+          trailing={<Text style={styles.primarySheetTag}>RAF · DNG</Text>}
           onPress={() => {
             onDismiss();
             onImportRawPress();

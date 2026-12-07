@@ -88,7 +88,6 @@ export default function RootLayout() {
             >
               <Stack.Screen name="index" />
               <Stack.Screen name="editor" />
-              <Stack.Screen name="camera" />
               <Stack.Screen name="recipe-editor" />
               <Stack.Screen name="library" />
               <Stack.Screen name="viewer" />

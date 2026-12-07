@@ -10,8 +10,6 @@ import {
   FILM_STOCK_META,
   FilmStockId,
   Nc41EngineNative,
-  type DevelopQueueState,
-  type DevelopedPhotoPayload,
   type FilmParams,
   type LutEntry,
 } from '@nc41-engine';
@@ -85,17 +83,6 @@ const DEFAULT_EDITOR_SESSION: ActiveEditorSession = {
   hasUnsavedThumbChanges: false,
 };
 
-const DEFAULT_DEVELOP_STATE: DevelopQueueState = {
-  pendingCount: 0,
-  progress: 0,
-  lastThumbPath: null,
-  lastThumbVersion: 0,
-  lastSavedUri: null,
-  lastSavedPath: null,
-  lastPhotoId: null,
-  lastError: null,
-};
-
 interface DarkroomStoreState {
   initialized: boolean;
   recipes: CustomRecipe[];
@@ -111,7 +98,6 @@ interface DarkroomStoreState {
   editingRecipeId: string | null;
   viewerPhotoId: string | null;
   viewerPhotoListIds: string[] | null;
-  developQueueState: DevelopQueueState;
   activeEditorSession: ActiveEditorSession;
 
   hydrate: () => Promise<void>;
@@ -174,8 +160,6 @@ interface DarkroomStoreState {
   clearRecentCache: () => Promise<void>;
   refreshCacheSize: () => Promise<void>;
 }
-
-let listenersAttached = false;
 
 function getFileExtensionLower(nameOrPath: string, fallback = 'raf'): string {
   const clean = nameOrPath.split('?')[0].split('#')[0];
@@ -270,58 +254,6 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     };
     const nextList = [entry, ...currentList.filter((r) => r.id !== params.id)];
     await persistRecents(nextList);
-  };
-
-  const attachEngineListenersOnce = () => {
-    if (listenersAttached || !Nc41EngineModule?.addListener) return;
-    listenersAttached = true;
-
-    Nc41EngineModule.addListener(
-      'onDevelopQueueState',
-      (queueState: DevelopQueueState) => {
-        set({ developQueueState: queueState });
-        if (queueState.lastError) {
-          showToast(`Develop error: ${queueState.lastError}`);
-        }
-      }
-    );
-
-    Nc41EngineModule.addListener(
-      'onPhotoDeveloped',
-      async (payload: DevelopedPhotoPayload) => {
-        const entry: RecentEdit = {
-          id: payload.id,
-          rawFilePath: payload.rawFilePath,
-          thumbnailPath: payload.thumbnailPath,
-          displayName: payload.displayName,
-          exifSummary: payload.exifSummary,
-          megapixelsText: payload.megapixelsText,
-          filmStock: payload.filmStock,
-          params: { ...payload.params, showOriginal: false },
-          activeRecipeId: payload.activeRecipeId ?? null,
-          source:
-            payload.source === 'CAMERA'
-              ? PhotoSource.CAMERA
-              : PhotoSource.IMPORTED,
-          exportedUri: payload.exportedUri ?? null,
-          createdAt: payload.createdAt,
-          updatedAt: payload.updatedAt,
-        };
-        try {
-          const updated = await DarkroomStorage.appendRecentEdit(entry);
-          const sorted = [...updated].sort((a, b) => b.updatedAt - a.updatedAt);
-          const cacheSizeMb = await DarkroomStorage.recentCacheSizeMb();
-          set({ recentEdits: sorted, cacheSizeMb });
-        } catch {
-          set((state) => ({
-            recentEdits: [
-              entry,
-              ...state.recentEdits.filter((item) => item.id !== entry.id),
-            ].sort((a, b) => b.updatedAt - a.updatedAt),
-          }));
-        }
-      }
-    );
   };
 
   const resolveLutEntryForStock = (stock: FilmStockId): LutEntry | null => {
@@ -505,11 +437,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     editingRecipeId: null,
     viewerPhotoId: null,
     viewerPhotoListIds: null,
-    developQueueState: DEFAULT_DEVELOP_STATE,
     activeEditorSession: DEFAULT_EDITOR_SESSION,
 
     hydrate: async () => {
-      attachEngineListenersOnce();
       try {
         const [recipes, recentEdits, cacheSizeMb, nativeLuts] = await Promise.all([
           DarkroomStorage.loadRecipes(),

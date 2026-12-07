@@ -12,7 +12,6 @@
       "bundleIdentifier": "com.nc41lab.app",
       "deploymentTarget": "15.1",
       "infoPlist": {
-        "NSCameraUsageDescription": "NC41 Lab uses the camera to capture RAW DNG and film-simulated photos.",
         "NSPhotoLibraryUsageDescription": "NC41 Lab needs access to your photo library to import RAW and JPEG photos.",
         "NSPhotoLibraryAddUsageDescription": "NC41 Lab needs permission to save film-simulated photos to your photo library."
       }
@@ -26,7 +25,6 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "permissions": [
-        "android.permission.CAMERA",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE"

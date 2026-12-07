@@ -1,19 +1,7 @@
 package com.nc41lab.engine
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
-import android.graphics.SurfaceTexture
 import android.net.Uri
-import android.util.Log
-import androidx.core.content.ContextCompat
-import com.nc41lab.engine.camera.CameraAspectRatio
-import com.nc41lab.engine.camera.CameraPreviewRenderer
-import com.nc41lab.engine.camera.ProCameraController
-import com.nc41lab.engine.camera.ProExposureSettings
-import com.nc41lab.engine.camera.RawDevelopQueue
-import com.nc41lab.engine.camera.RawLiveMailbox
-import com.nc41lab.engine.gl.CameraRecipeConfig
 import com.nc41lab.engine.gl.FilmParams
 import com.nc41lab.engine.gl.FilmRenderer
 import com.nc41lab.engine.gl.OffscreenExporter
@@ -31,7 +19,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class Nc41EngineModule : Module() {
@@ -64,124 +51,6 @@ class Nc41EngineModule : Module() {
     private val lutCache = ConcurrentHashMap<String, CubeLut>()
     @Volatile private var cachedLutEntries: List<LutEntry> = emptyList()
 
-    // =========================================================================
-    // Camera2 & Background Develop State
-    // =========================================================================
-
-    private val rawMailbox = RawLiveMailbox()
-    @Volatile private var activeCameraView: Nc41CameraView? = null
-    @Volatile private var currentSurfaceTexture: SurfaceTexture? = null
-    @Volatile private var startedSurfaceTexture: SurfaceTexture? = null
-    @Volatile private var cameraDesiredActive = false
-    @Volatile private var activeAspectRatio = CameraAspectRatio.RATIO_3_4
-    @Volatile private var activeCameraRecipe = CameraRecipeConfig()
-    @Volatile private var activeCameraLutPath: String? = null
-
-    private val capturePromiseLock = Any()
-    private var pendingCapturePromise: Promise? = null
-
-    private val controllerInitLock = Any()
-    @Volatile private var _cameraController: ProCameraController? = null
-    @Volatile private var _developQueue: RawDevelopQueue? = null
-
-    private val previewRenderer = CameraPreviewRenderer(
-        rawMailbox = rawMailbox,
-        onSurfaceTextureReady = { st ->
-            currentSurfaceTexture = st
-            startedSurfaceTexture = null
-            if (cameraDesiredActive) {
-                startCameraIfReady()
-            }
-        },
-        onFrameAvailableRequestRender = {
-            activeCameraView?.requestRender()
-        }
-    )
-
-    private fun getDevelopQueue(): RawDevelopQueue {
-        _developQueue?.let { return it }
-        synchronized(controllerInitLock) {
-            _developQueue?.let { return it }
-            return RawDevelopQueue(
-                context = context,
-                scope = ioScope,
-                onStateChanged = { state ->
-                    safeSendEvent("onDevelopQueueState", state.toMap())
-                },
-                onPhotoDeveloped = { entryMap ->
-                    safeSendEvent("onPhotoDeveloped", entryMap)
-                }
-            ).also { q ->
-                if (cachedLutEntries.isNotEmpty()) {
-                    q.updateFilmEntries(cachedLutEntries)
-                }
-                _developQueue = q
-            }
-        }
-    }
-
-    private fun getCameraController(): ProCameraController {
-        _cameraController?.let { return it }
-        synchronized(controllerInitLock) {
-            _cameraController?.let { return it }
-            return ProCameraController(
-                context = context,
-                rawMailbox = rawMailbox,
-                onHardwareReady = { info ->
-                    previewRenderer.setCameraBufferGeometry(
-                        info.previewSize.width,
-                        info.previewSize.height,
-                        info.sensorOrientation
-                    )
-                    previewRenderer.zoomRatio = info.activeLens?.hardwareZoomRatio ?: 1.0f
-                    safeSendEvent("onLensesDiscovered", info.toMap())
-                },
-                onRawFramePublished = {
-                    previewRenderer.notifyRawFrameReady()
-                },
-                onExposureTelemetry = { telemetry ->
-                    safeSendEvent("onTelemetry", telemetry.toMap())
-                },
-                onResetPreviewForLensSwitch = {
-                    previewRenderer.resetRawLiveState()
-                },
-                onError = { message ->
-                    val promiseToReject = synchronized(capturePromiseLock) {
-                        pendingCapturePromise.also { pendingCapturePromise = null }
-                    }
-                    promiseToReject?.reject("CAPTURE_ERROR", message, null)
-                    safeSendEvent("onCameraError", mapOf("message" to message))
-                }
-            ).also { _cameraController = it }
-        }
-    }
-
-    private fun safeSendEvent(name: String, body: Map<String, Any?>) {
-        runCatching {
-            if (appContext.reactContext != null) {
-                sendEvent(name, body)
-            }
-        }.onFailure { err ->
-            Log.w(TAG, "Failed to send event $name: ${err.message}")
-        }
-    }
-
-    private fun hasCameraPermission(): Boolean {
-        val ctx = appContext.reactContext ?: return false
-        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun startCameraIfReady() {
-        val st = currentSurfaceTexture ?: return
-        if (!cameraDesiredActive || !hasCameraPermission()) return
-        synchronized(this) {
-            if (startedSurfaceTexture === st) return
-            startedSurfaceTexture = st
-        }
-        getCameraController().start(st)
-    }
-
     internal fun attachEditorView(view: Nc41EditorView) {
         activeEditorView = view
         view.bindRenderer(editorRenderer)
@@ -191,23 +60,6 @@ class Nc41EngineModule : Module() {
     private fun detachEditorView(view: Nc41EditorView) {
         if (activeEditorView === view) {
             activeEditorView = null
-        }
-    }
-
-    internal fun attachCameraView(view: Nc41CameraView) {
-        activeCameraView = view
-        view.bindRenderer(previewRenderer)
-        view.requestRender()
-    }
-
-    private fun detachCameraView(view: Nc41CameraView) {
-        if (activeCameraView === view) {
-            activeCameraView = null
-            currentSurfaceTexture = null
-            startedSurfaceTexture = null
-            _cameraController?.stop()
-            previewRenderer.resetRawLiveState()
-            previewRenderer.releaseSurfaceTexture()
         }
     }
 
@@ -225,7 +77,6 @@ class Nc41EngineModule : Module() {
         if (current.isNotEmpty()) return current
         val loaded = CubeLutParser.listOfficialFujifilmLuts(context)
         cachedLutEntries = loaded
-        _developQueue?.updateFilmEntries(loaded)
         return loaded
     }
 
@@ -249,47 +100,17 @@ class Nc41EngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("Nc41Engine")
 
-        Events(
-            "onLensesDiscovered",
-            "onTelemetry",
-            "onDevelopQueueState",
-            "onPhotoDeveloped",
-            "onCameraError"
-        )
-
-        OnCreate {
-            getDevelopQueue()
-        }
-
         OnActivityEntersBackground {
-            if (cameraDesiredActive) {
-                startedSurfaceTexture = null
-                _cameraController?.stop()
-                previewRenderer.resetRawLiveState()
-            }
-            activeCameraView?.onPauseView()
             activeEditorView?.onPauseView()
         }
 
         OnActivityEntersForeground {
             activeEditorView?.onResumeView()
-            activeCameraView?.onResumeView()
-            if (cameraDesiredActive) {
-                startCameraIfReady()
-            }
         }
 
         OnDestroy {
-            cameraDesiredActive = false
-            startedSurfaceTexture = null
-            currentSurfaceTexture = null
-            _cameraController?.stop()
-            previewRenderer.resetRawLiveState()
-            previewRenderer.releaseSurfaceTexture()
             activeEditorView?.releaseView()
             activeEditorView = null
-            activeCameraView?.releaseView()
-            activeCameraView = null
         }
 
         // =====================================================================
@@ -623,185 +444,6 @@ class Nc41EngineModule : Module() {
         // Camera2 & Background Develop API
         // =====================================================================
 
-        AsyncFunction("startCamera") { promise: Promise ->
-            if (!hasCameraPermission()) {
-                promise.reject("CAMERA_PERMISSION_DENIED", "Camera permission is required", null)
-                return@AsyncFunction
-            }
-            cameraDesiredActive = true
-            getDevelopQueue()
-            appContext.mainQueue.launch {
-                activeCameraView?.onResumeView()
-            }
-            ioScope.launch {
-                runCatching {
-                    val controller = getCameraController()
-                    val lenses = controller.discoverLensesSnapshot()
-                    if (controller.hardwareInfo.availableLenses.isEmpty() && lenses.isNotEmpty()) {
-                        val initialLens = controller.hardwareInfo.activeLens
-                            ?: lenses.firstOrNull { abs(it.displayZoom - 1.0f) < 0.05f }
-                            ?: lenses.firstOrNull()
-                        safeSendEvent(
-                            "onLensesDiscovered",
-                            controller.hardwareInfo.copy(
-                                availableLenses = lenses,
-                                activeLens = initialLens
-                            ).toMap()
-                        )
-                    }
-                    startCameraIfReady()
-                    true
-                }.onSuccess { started ->
-                    promise.resolve(started)
-                }.onFailure { err ->
-                    promise.reject("CAMERA_START_ERROR", err.message ?: "Failed to start camera", err)
-                }
-            }
-        }
-
-        AsyncFunction("stopCamera") { promise: Promise ->
-            cameraDesiredActive = false
-            startedSurfaceTexture = null
-            _cameraController?.stop()
-            previewRenderer.resetRawLiveState()
-            val pending = synchronized(capturePromiseLock) {
-                pendingCapturePromise.also { pendingCapturePromise = null }
-            }
-            pending?.reject("CAPTURE_CANCELLED", "Camera stopped", null)
-            appContext.mainQueue.launch {
-                activeCameraView?.onPauseView()
-                promise.resolve(null)
-            }
-        }
-
-        AsyncFunction("selectLens") { lensId: String ->
-            val controller = getCameraController()
-            val lenses = controller.discoverLensesSnapshot()
-            val lens = lenses.firstOrNull { it.id == lensId } ?: return@AsyncFunction false
-            previewRenderer.zoomRatio = lens.hardwareZoomRatio
-            controller.selectLens(lens)
-            activeCameraView?.requestRender()
-            true
-        }
-
-        Function("setAspectRatio") { ratio: String ->
-            activeAspectRatio = CameraAspectRatio.fromAny(ratio)
-        }
-
-        Function("setFlashEnabled") { enabled: Boolean ->
-            getCameraController().setFlashEnabled(enabled)
-        }
-
-        Function("setZoomRatio") { ratio: Double ->
-            val r = ratio.toFloat()
-            getCameraController().setZoomRatio(r)
-            previewRenderer.zoomRatio = r
-            activeCameraView?.requestRender()
-        }
-
-        Function("focusAt") { x: Double, y: Double ->
-            val controller = getCameraController()
-            val hwInfo = controller.hardwareInfo
-            val nx = x.toFloat().coerceIn(0.05f, 0.95f)
-            val ny = y.toFloat().coerceIn(0.05f, 0.95f)
-
-            val orient = ((hwInfo.sensorOrientation % 360) + 360) % 360
-            val isRotated = (orient == 90 || orient == 270)
-            val uprightW = if (isRotated) hwInfo.previewSize.height.toFloat() else hwInfo.previewSize.width.toFloat()
-            val uprightH = if (isRotated) hwInfo.previewSize.width.toFloat() else hwInfo.previewSize.height.toFloat()
-            val uprightAspect = (uprightW / uprightH.coerceAtLeast(1f)).coerceAtLeast(0.1f)
-
-            val camView = activeCameraView
-            val targetRatio = if (camView != null && camView.width > 0 && camView.height > 0) {
-                (camView.width.toFloat() / camView.height.toFloat()).coerceAtLeast(0.1f)
-            } else {
-                activeAspectRatio.ratioWidthOverHeight
-            }
-            val z = if (hwInfo.supportsRaw) controller.zoomRatio.coerceIn(1f, 4f) else 1f
-            val cropX = (if (uprightAspect > targetRatio) targetRatio / uprightAspect else 1f) / z
-            val cropY = (if (uprightAspect > targetRatio) 1f else uprightAspect / targetRatio) / z
-            val sensorNx = ((nx - 0.5f) * cropX + 0.5f).coerceIn(0.05f, 0.95f)
-            val sensorNy = ((ny - 0.5f) * cropY + 0.5f).coerceIn(0.05f, 0.95f)
-            controller.focusAt(sensorNx, sensorNy)
-        }
-
-        Function("setProExposure") { settingsMap: Map<String, Any?> ->
-            getCameraController().setProExposureSettings(ProExposureSettings.fromMap(settingsMap))
-        }
-
-        AsyncFunction("setCameraRecipe") { recipeMap: Map<String, Any?>, lutAssetPath: String?, promise: Promise ->
-            ioScope.launch {
-                runCatching {
-                    val recipe = CameraRecipeConfig.fromMap(recipeMap)
-                    val resolvedEntryPath = if (!lutAssetPath.isNullOrBlank()) {
-                        lutAssetPath
-                    } else {
-                        ensureLutEntries().firstOrNull { it.stockId == recipe.filmStock }?.assetPath
-                    }
-                    val lut = loadLutCached(resolvedEntryPath, recipe.filmStock)
-
-                    activeCameraRecipe = recipe
-                    activeCameraLutPath = resolvedEntryPath
-
-                    val baseParams = recipe.toFilmParams(previewRenderer.params)
-                    val effectiveEv = if (recipe.includeExposure) recipe.exposureEv else 0.0f
-                    previewRenderer.params = baseParams.copy(
-                        exposureEv = effectiveEv,
-                        lutStrength = 1.0f,
-                        lutExpectsSrgb = lut?.let { !it.isLinearInputDefault } ?: true,
-                        showOriginal = false
-                    )
-                    previewRenderer.setLut(lut)
-                    activeCameraView?.requestRender()
-                    true
-                }.onSuccess { ok ->
-                    promise.resolve(ok)
-                }.onFailure { err ->
-                    promise.reject("CAMERA_RECIPE_ERROR", err.message ?: "Failed to apply camera recipe", err)
-                }
-            }
-        }
-
-        Function("setCameraBypassFilter") { bypass: Boolean ->
-            previewRenderer.bypassFilter = bypass
-            activeCameraView?.requestRender()
-        }
-
-        AsyncFunction("capturePhoto") { promise: Promise ->
-            val alreadyBusy = synchronized(capturePromiseLock) {
-                if (pendingCapturePromise != null) {
-                    true
-                } else {
-                    pendingCapturePromise = promise
-                    false
-                }
-            }
-            if (alreadyBusy) {
-                promise.reject("CAPTURE_BUSY", "A photo capture is already in progress", null)
-                return@AsyncFunction
-            }
-
-            val queue = getDevelopQueue()
-            getCameraController().capturePhoto { payload ->
-                queue.enqueue(
-                    payload = payload,
-                    recipe = activeCameraRecipe,
-                    lutAssetPath = activeCameraLutPath,
-                    aspectRatio = activeAspectRatio
-                )
-                val toResolve = synchronized(capturePromiseLock) {
-                    pendingCapturePromise.also { pendingCapturePromise = null }
-                }
-                toResolve?.resolve(
-                    mapOf(
-                        "filePath" to Uri.fromFile(payload.tempFile).toString(),
-                        "isRawDng" to payload.isRawDng,
-                        "zoomRatio" to payload.zoomRatio.toDouble()
-                    )
-                )
-            }
-        }
-
         // =====================================================================
         // Native GL Views
         // =====================================================================
@@ -815,32 +457,6 @@ class Nc41EngineModule : Module() {
 
             OnViewDestroys { view ->
                 detachEditorView(view)
-                view.releaseView()
-            }
-        }
-
-        View(Nc41CameraView::class) {
-            Name("Nc41CameraView")
-
-            Prop("paused") { view: Nc41CameraView, paused: Boolean? ->
-                if (paused == true) view.onPauseView() else view.onResumeView()
-            }
-
-            Prop("bypassFilter") { _: Nc41CameraView, bypass: Boolean? ->
-                if (bypass != null) {
-                    previewRenderer.bypassFilter = bypass
-                    activeCameraView?.requestRender()
-                }
-            }
-
-            Prop("aspectRatio") { _: Nc41CameraView, ratio: String? ->
-                if (!ratio.isNullOrBlank()) {
-                    activeAspectRatio = CameraAspectRatio.fromAny(ratio)
-                }
-            }
-
-            OnViewDestroys { view ->
-                detachCameraView(view)
                 view.releaseView()
             }
         }
